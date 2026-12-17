@@ -1,0 +1,147 @@
+#include "wb.h"
+#include "lvgl.h"
+#include "wb_can.h"
+#include "wb_serial.h"
+
+#ifdef NDEBUG
+#undef NDEBUG
+#endif
+#include <assert.h>
+#include <stdio.h>
+#include <string.h>
+
+/* Exercise the real controller, debug setup and LVGL renderer. Only device
+ * services are stubbed. No window, filesystem or hardware needed. */
+static unsigned pixels, passes, scans, reads, frame;
+static enum page inspected;
+static bool games;
+static lv_color_t strip[1080 * 32];
+
+static void flush(lv_disp_drv_t *drv, const lv_area_t *a, lv_color_t *p)
+{
+    assert(a->x1 >= 0 && a->x2 < 1080 && a->y1 >= 0 && a->y2 < 1240);
+    int count = lv_area_get_size(a);
+    assert(count > 0 && count <= 1080 * 32);
+    pixels += count;
+    passes++;
+    for (int i = 0; i < count; i++) frame = frame * 33u + p[i].full;
+    lv_disp_flush_ready(drv);
+}
+
+int wb_can_list(struct wb_can_link *links, size_t cap)
+{
+    (void)links; (void)cap;
+    scans++;
+    return 0;
+}
+int wb_serial_list(struct wb_serial_port *p, size_t cap)
+{
+    assert(cap >= 1);
+    *p = (struct wb_serial_port){"ttyS0", "Console", false};
+    scans++;
+    return 1;
+}
+int wb_can_start(const struct wb_can_link *link, unsigned b) { (void)link; (void)b; assert(0); return -1; }
+int wb_can_open(const struct wb_can_link *link) { (void)link; assert(0); return -1; }
+int wb_can_filter(int fd, int id) { (void)fd; (void)id; assert(0); return -1; }
+int wb_can_read(int fd, struct wb_can_frame *f) { (void)fd; (void)f; assert(0); return -1; }
+int wb_serial_open(const char *name, unsigned b) { (void)name; (void)b; assert(0); return -1; }
+int wb_serial_read(void *p, size_t n) { (void)p; (void)n; assert(0); return -1; }
+int wb_serial_write(const void *p, size_t n) { (void)p; (void)n; assert(0); return -1; }
+void wb_serial_close(void) { assert(0); }
+const char *wb_serial_error(void) { return "Unavailable"; }
+int wb_battery(void) { return 78; }
+int wb_games_first(bool enabled) { games = enabled; return 0; }
+bool wb_games_enabled(void) { return games; }
+int wb_save_log(const char *prefix, const char *p, size_t n)
+{
+    (void)prefix; (void)p; (void)n;
+    assert(0);
+    return -1;
+}
+int wb_logs(char lines[][WB_COLS], int cap)
+{
+    assert(cap > 0);
+    strcpy(lines[0], "capture.txt");
+    return 1;
+}
+int wb_read_log(const char *name, char lines[][WB_COLS], int cap)
+{
+    assert(!strcmp(name, "capture.txt") && cap > 0);
+    strcpy(lines[0], "CAN capture");
+    reads++;
+    return 1;
+}
+int wb_inspect(enum page page, char lines[][WB_COLS], int cap)
+{
+    inspected = page;
+    for (int i = 0; i < cap; i++) snprintf(lines[i], WB_COLS, "Test line %d", i);
+    return cap;
+}
+
+static void press(enum key key)
+{
+    wb_key(key);
+    lv_tick_inc(30);
+    wb_tick();
+    lv_refr_now(NULL);
+}
+
+int main(void)
+{
+    lv_disp_drv_t drv;
+    lv_disp_draw_buf_t buffer;
+    lv_init();
+    lv_disp_draw_buf_init(&buffer, strip, NULL, 1080 * 32);
+    lv_disp_drv_init(&drv);
+    drv.draw_buf = &buffer;
+    drv.hor_res = 1080;
+    drv.ver_res = 1240;
+    drv.flush_cb = flush;
+    assert(lv_disp_drv_register(&drv));
+    wb_enable_touch();
+    wb_init();
+    lv_refr_now(NULL);
+    assert(pixels == 1080 * 1240 && passes >= 39 && frame);
+    pixels = 0;
+    wb_tick();
+    lv_refr_now(NULL);
+    assert(!pixels);
+    press(WB_RIGHT);
+    assert(pixels > 0 && pixels < 1080 * 1240 / 2);
+    press(WB_A); press(WB_A); /* reserved UART */
+    assert(scans == 1);
+    press(WB_B);
+    wb_tap(534, 340); /* gutter */
+    assert(scans == 1 && !wb_done());
+    wb_tap(134, 410);
+    assert(scans == 2);
+    wb_tap(966, 1191); /* on-screen B */
+    press(WB_DOWN); press(WB_A);
+    assert(inspected == PAGE_I2C);
+    press(WB_B); press(WB_RIGHT); press(WB_A);
+    assert(inspected == PAGE_GPIO);
+    press(WB_RIGHT); press(WB_DOWN); press(WB_B);
+    press(WB_LEFT); press(WB_DOWN); press(WB_A); press(WB_A);
+    assert(reads == 1);
+    press(WB_B); press(WB_B);
+    press(WB_START);
+    for (int i = 0; i < 5; i++) press(WB_DOWN);
+    press(WB_A);
+    assert(inspected == PAGE_DISPLAY);
+    press(WB_B); press(WB_DOWN); press(WB_A);
+    assert(inspected == PAGE_SYSTEM);
+    press(WB_B); press(WB_DOWN); press(WB_A); press(WB_B);
+    press(WB_DOWN); press(WB_A); press(WB_UP); press(WB_B);
+    press(WB_B); press(WB_DOWN); press(WB_RIGHT); press(WB_A);
+    press(WB_DOWN); press(WB_A);
+    assert(games && !wb_done());
+    press(WB_B); press(WB_LEFT); press(WB_A);
+    assert(wb_done());
+    wb_shutdown();
+    lv_mem_monitor_t mem;
+    lv_mem_monitor(&mem);
+    printf("Passed. Draw strip %zu bytes, LVGL pool %u bytes, measured peak %u bytes.\n",
+           sizeof(strip), (unsigned)mem.total_size, (unsigned)mem.max_used);
+    return 0;
+}

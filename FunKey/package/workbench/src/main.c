@@ -1,0 +1,412 @@
+/* Linux adapter for the G1392 panel. Never change the mode or pan fb0. */
+#define _POSIX_C_SOURCE 200809L
+#include <dirent.h>
+#include <errno.h>
+#include <fcntl.h>
+#include <linux/fb.h>
+#include <linux/input.h>
+#include <poll.h>
+#include <signal.h>
+#include <stdbool.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/ioctl.h>
+#include <sys/mman.h>
+#include <time.h>
+#include <unistd.h>
+
+#include "lvgl.h"
+#include "wb.h"
+
+#if LV_COLOR_DEPTH != 16 || LV_COLOR_16_SWAP || LV_TICK_CUSTOM
+#error Workbench requires native RGB565 and the LVGL software tick
+#endif
+
+enum { PANEL_W = 1080, PANEL_H = 1240, ROWS = 32, MAX_INPUTS = 8 };
+static lv_color_t pixels[PANEL_W * ROWS];
+static struct fb_fix_screeninfo fix;
+static uint8_t *mapping, *visible;
+static volatile sig_atomic_t interrupted;
+
+static void stop(int sig)
+{
+    (void)sig;
+    interrupted = 1;
+}
+
+static bool compatible(const struct fb_var_screeninfo *v)
+{
+    if (fix.type != FB_TYPE_PACKED_PIXELS || fix.visual != FB_VISUAL_TRUECOLOR ||
+        v->bits_per_pixel != 16 || v->grayscale || v->nonstd ||
+        v->red.offset != 11 || v->red.length != 5 || v->red.msb_right ||
+        v->green.offset != 5 || v->green.length != 6 || v->green.msb_right ||
+        v->blue.offset != 0 || v->blue.length != 5 || v->blue.msb_right ||
+        v->xres != PANEL_W || v->yres != PANEL_H)
+        return false;
+
+    /* Validate the visible page, including padding and a nonzero pan offset,
+     * before converting any address calculation to 32-bit size_t. */
+    uint64_t right = (uint64_t)v->xoffset + PANEL_W;
+    uint64_t bottom = (uint64_t)v->yoffset + PANEL_H;
+    return right <= v->xres_virtual && bottom <= v->yres_virtual &&
+           right * sizeof(lv_color_t) <= fix.line_length &&
+           (bottom - 1) * fix.line_length + right * sizeof(lv_color_t) <= fix.smem_len;
+}
+
+static int open_fb(void)
+{
+    struct fb_var_screeninfo var;
+    int fd = open("/dev/fb0", O_RDWR | O_CLOEXEC);
+    if (fd < 0 || ioctl(fd, FBIOGET_FSCREENINFO, &fix) < 0 ||
+        ioctl(fd, FBIOGET_VSCREENINFO, &var) < 0) {
+        perror("workbench: fb0");
+    } else if (!compatible(&var)) {
+        fprintf(stderr, "workbench: fb0 is not a usable 1080x1240 RGB565 display\n");
+    } else {
+        mapping = mmap(NULL, fix.smem_len, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+        if (mapping != MAP_FAILED) {
+            visible = mapping + var.yoffset * fix.line_length + var.xoffset * sizeof(lv_color_t);
+            return fd;
+        }
+        perror("workbench: mmap fb0");
+    }
+    if (fd >= 0)
+        close(fd);
+    return -1;
+}
+
+static void flush(lv_disp_drv_t *driver, const lv_area_t *area, lv_color_t *src)
+{
+    if (area->x1 >= 0 && area->y1 >= 0 && area->x2 < PANEL_W && area->y2 < PANEL_H &&
+        area->x1 <= area->x2 && area->y1 <= area->y2) {
+        size_t count = area->x2 - area->x1 + 1;
+        for (int y = area->y1; y <= area->y2; ++y) {
+            uint8_t *row = visible + y * fix.line_length;
+            memcpy(row + area->x1 * sizeof(*src), src, count * sizeof(*src));
+            src += count;
+        }
+    } else {
+        interrupted = 1;
+    }
+    lv_disp_flush_ready(driver);
+}
+
+static bool has(const unsigned char *bits, unsigned code)
+{
+    return bits[code / 8] & (1u << (code % 8));
+}
+
+/* Ignore power switches, gesture-only touchscreens and other devices
+ * that report EV_KEY but cannot navigate and leave the panel. */
+static int pmhid_fd = -1;
+
+static bool controller(int fd)
+{
+    unsigned char k[(KEY_CNT + 7) / 8] = {0}, a[(ABS_CNT + 7) / 8] = {0};
+    if (ioctl(fd, EVIOCGBIT(EV_KEY, sizeof(k)), k) < 0)
+        return false;
+    char name[128] = {0};
+    if (ioctl(fd, EVIOCGNAME(sizeof(name) - 1), name) > 0 &&
+        (strstr(name, "PMHID") || strstr(name, "pmhid")))
+        pmhid_fd = fd;
+    bool select = has(k, KEY_A) || has(k, KEY_ENTER) || has(k, BTN_A) ||
+                  (pmhid_fd == fd && has(k, BTN_THUMB));
+    bool back = has(k, KEY_B) || has(k, KEY_BACKSPACE) || has(k, BTN_B) ||
+                (pmhid_fd == fd && has(k, BTN_TRIGGER));
+    if (!select || !back)
+        return false;
+    return (has(k, KEY_U) && has(k, KEY_D) && has(k, KEY_L) && has(k, KEY_R)) ||
+           (has(k, KEY_UP) && has(k, KEY_DOWN) && has(k, KEY_LEFT) && has(k, KEY_RIGHT)) ||
+           (has(k, BTN_DPAD_UP) && has(k, BTN_DPAD_DOWN) &&
+            has(k, BTN_DPAD_LEFT) && has(k, BTN_DPAD_RIGHT)) ||
+           (ioctl(fd, EVIOCGBIT(EV_ABS, sizeof(a)), a) >= 0 &&
+            has(a, ABS_HAT0X) && has(a, ABS_HAT0Y));
+}
+
+/* G1392/LGE uses direct protocol-B slots. The driver may omit unchanged
+ * coordinates, so retain them per slot across successive taps. */
+enum { SLOTS = 32, TAP_SLOP = 36 };
+static struct {
+    struct input_absinfo x, y;
+    int slot, x0, y0, xs[SLOTS], ys[SLOTS];
+    uint32_t down;
+    bool tracking, pending, cancel, dropped, mt_report;
+} touch;
+static int touch_fd = -1;
+
+static bool pressed(int fd, int key)
+{
+    unsigned char keys[(KEY_CNT + 7) / 8] = {0};
+    return ioctl(fd, EVIOCGKEY(sizeof(keys)), keys) >= 0 && has(keys, key);
+}
+
+static int scale_coord(int value, const struct input_absinfo *axis, int size)
+{
+    if (value < axis->minimum || value > axis->maximum) return -1;
+    return ((int64_t)value - axis->minimum) * (size - 1) /
+           ((int64_t)axis->maximum - axis->minimum);
+}
+
+/* Ignore contacts already held at startup and any overlapping a lost report. */
+static void sync_touch(int fd)
+{
+    struct input_absinfo slot = {0};
+    touch.down = 0;
+    touch.pending = false;
+    touch.mt_report = false;
+    touch.cancel = true;
+    touch.slot = 0;
+    if (ioctl(fd, EVIOCGABS(ABS_MT_SLOT), &slot) == 0)
+        touch.slot = slot.value;
+    int x[SLOTS + 1] = {ABS_MT_POSITION_X}, y[SLOTS + 1] = {ABS_MT_POSITION_Y};
+    int id[SLOTS + 1] = {ABS_MT_TRACKING_ID};
+    bool xy = ioctl(fd, EVIOCGMTSLOTS(sizeof(x)), x) == 0 &&
+              ioctl(fd, EVIOCGMTSLOTS(sizeof(y)), y) == 0;
+    if (touch.tracking && ioctl(fd, EVIOCGMTSLOTS(sizeof(id)), id) == 0) {
+        for (int i = 0; i < SLOTS && i <= slot.maximum; ++i)
+            if (id[i + 1] >= 0) touch.down |= 1u << i;
+    } else if (pressed(fd, BTN_TOUCH)) {
+        touch.down = 1;
+    }
+    for (int i = 0; i < SLOTS; ++i) {
+        touch.xs[i] = xy ? scale_coord(x[i + 1], &touch.x, PANEL_W) : -1;
+        touch.ys[i] = xy ? scale_coord(y[i + 1], &touch.y, PANEL_H) : -1;
+    }
+}
+
+static bool touchscreen(int fd)
+{
+    unsigned char props[(INPUT_PROP_CNT + 7) / 8] = {0}, k[(KEY_CNT + 7) / 8] = {0};
+    unsigned char axes[(ABS_CNT + 7) / 8] = {0};
+    struct input_absinfo slot;
+    if (touch_fd >= 0 || ioctl(fd, EVIOCGPROP(sizeof(props)), props) < 0 ||
+        !has(props, INPUT_PROP_DIRECT) || has(props, INPUT_PROP_POINTER) ||
+        ioctl(fd, EVIOCGBIT(EV_ABS, sizeof(axes)), axes) < 0 ||
+        !has(axes, ABS_MT_POSITION_X) || !has(axes, ABS_MT_POSITION_Y) ||
+        ioctl(fd, EVIOCGABS(ABS_MT_POSITION_X), &touch.x) < 0 ||
+        ioctl(fd, EVIOCGABS(ABS_MT_POSITION_Y), &touch.y) < 0 ||
+        touch.x.maximum <= touch.x.minimum || touch.y.maximum <= touch.y.minimum)
+        return false;
+    bool slots = has(axes, ABS_MT_SLOT);
+    if (slots && (ioctl(fd, EVIOCGABS(ABS_MT_SLOT), &slot) < 0 ||
+                  slot.minimum != 0 || slot.maximum >= SLOTS)) return false;
+    touch.tracking = slots && has(axes, ABS_MT_TRACKING_ID);
+    if (!touch.tracking && (ioctl(fd, EVIOCGBIT(EV_KEY, sizeof(k)), k) < 0 ||
+                            !has(k, BTN_TOUCH))) return false;
+    touch_fd = fd;
+    sync_touch(fd);
+    return true;
+}
+
+static void touch_event(const struct input_event *e)
+{
+    if (e->type == EV_SYN && e->code == SYN_DROPPED) touch.dropped = true;
+    if (touch.dropped) {
+        if (e->type == EV_SYN && e->code == SYN_REPORT) {
+            sync_touch(touch_fd);
+            touch.dropped = false;
+        }
+        return;
+    }
+    if (e->type == EV_ABS && e->code == ABS_MT_SLOT) {
+        if (!touch.tracking && touch.down && touch.slot != e->value)
+            touch.cancel = true;
+        touch.slot = e->value;
+    }
+    int s = touch.slot;
+    if (s < 0 || s >= SLOTS) { touch.cancel = true; return; }
+    if (e->type == EV_ABS && e->code == ABS_MT_POSITION_X)
+        touch.xs[s] = scale_coord(e->value, &touch.x, PANEL_W);
+    if (e->type == EV_ABS && e->code == ABS_MT_POSITION_Y)
+        touch.ys[s] = scale_coord(e->value, &touch.y, PANEL_H);
+    if ((touch.tracking && e->type == EV_ABS && e->code == ABS_MT_TRACKING_ID) ||
+        (!touch.tracking && e->type == EV_KEY && e->code == BTN_TOUCH)) {
+        if (e->value >= (touch.tracking ? 0 : 1)) {
+            touch.cancel = touch.down != 0 || touch.pending;
+            touch.down |= 1u << s;
+        } else if (touch.tracking) {
+            touch.down &= ~(1u << s);
+        } else {
+            touch.down = 0;
+        }
+    }
+    if (e->type == EV_ABS && e->code == ABS_MT_PRESSURE && e->value == 255)
+        touch.cancel = true; /* LGE palm cancellation */
+    if (e->type == EV_SYN && e->code == SYN_MT_REPORT) {
+        if (touch.mt_report) touch.cancel = true;
+        touch.mt_report = true;
+    }
+    if (e->type != EV_SYN || e->code != SYN_REPORT) return;
+    touch.mt_report = false;
+    int x = touch.xs[s], y = touch.ys[s];
+    if (touch.pending && (abs(x - touch.x0) > TAP_SLOP || abs(y - touch.y0) > TAP_SLOP))
+        touch.cancel = true;
+    if (!touch.down) {
+        if (touch.pending && !touch.cancel) wb_tap(touch.x0, touch.y0);
+        touch.pending = false;
+    } else if (!touch.cancel) {
+        if (!touch.pending) {
+            touch.x0 = x;
+            touch.y0 = y;
+            touch.pending = true;
+        }
+        if (x < 0 || y < 0) touch.cancel = true;
+    }
+}
+
+static int open_inputs(struct pollfd *inputs)
+{
+    DIR *dir = opendir("/dev/input");
+    if (!dir)
+        return 0;
+    int n = 0;
+    struct dirent *entry;
+    while (n < MAX_INPUTS && (entry = readdir(dir)) != NULL) {
+        if (strncmp(entry->d_name, "event", 5))
+            continue;
+        int fd = openat(dirfd(dir), entry->d_name, O_RDONLY | O_NONBLOCK | O_CLOEXEC);
+        if (fd < 0)
+            continue;
+        if (touchscreen(fd) || controller(fd))
+            inputs[n++] = (struct pollfd){.fd = fd, .events = POLLIN};
+        else {
+            if (fd == pmhid_fd) pmhid_fd = -1;
+            close(fd);
+        }
+    }
+    closedir(dir);
+    return n;
+}
+
+static bool held_start(int fd)
+{
+    if (fd == touch_fd) return pressed(fd, BTN_TOUCH);
+    return pressed(fd, KEY_S) || pressed(fd, BTN_START);
+}
+
+/* /etc/fkgpiod.conf maps the pad to U/D/L/R, A/B, S and Q. Also accept
+ * physical keyboards and gamepads, without taking exclusive input access. */
+static void dispatch(const struct input_event *e, bool pmhid)
+{
+    if (e->type == EV_ABS && e->value != 0) {
+        if (e->code == ABS_HAT0X) wb_key(e->value < 0 ? WB_LEFT : WB_RIGHT);
+        if (e->code == ABS_HAT0Y) wb_key(e->value < 0 ? WB_UP : WB_DOWN);
+        return;
+    }
+    if (e->type != EV_KEY || (e->value != 1 && e->value != 2))
+        return;
+    switch (e->code) {
+    case KEY_U: case KEY_UP: case BTN_DPAD_UP:       wb_key(WB_UP); return;
+    case KEY_D: case KEY_DOWN: case BTN_DPAD_DOWN:   wb_key(WB_DOWN); return;
+    case KEY_L: case KEY_LEFT: case BTN_DPAD_LEFT:   wb_key(WB_LEFT); return;
+    case KEY_R: case KEY_RIGHT: case BTN_DPAD_RIGHT: wb_key(WB_RIGHT); return;
+    }
+    if (e->value != 1) return; /* Never auto-repeat actions. */
+    /* Match the T113BOY PMHID indices used by GMenu2X and PicoArch. */
+    if (pmhid) {
+        if (e->code == BTN_B || e->code == BTN_THUMB) { wb_key(WB_A); return; }
+        if (e->code == BTN_A || e->code == BTN_TRIGGER) { wb_key(WB_B); return; }
+    }
+    switch (e->code) {
+    case KEY_A: case KEY_ENTER: case BTN_A:     wb_key(WB_A); break;
+    case KEY_B: case KEY_BACKSPACE: case BTN_B: wb_key(WB_B); break;
+    case KEY_S: case BTN_START:                 wb_key(WB_START); break;
+    case KEY_Q: case KEY_ESC:                   interrupted = 1; break;
+    }
+}
+
+static bool read_input(struct pollfd *p)
+{
+    if (p->revents & (POLLERR | POLLHUP | POLLNVAL)) return false;
+    if (!(p->revents & POLLIN)) return true;
+    struct input_event events[16];
+    ssize_t bytes = read(p->fd, events, sizeof(events));
+    if (bytes < 0) return errno == EAGAIN || errno == EINTR;
+    if (!bytes || bytes % sizeof(events[0])) return false;
+    size_t count = (size_t)bytes / sizeof(events[0]);
+    for (size_t i = 0; i < count && !interrupted && !wb_done(); ++i) {
+        if (p->fd == touch_fd) touch_event(&events[i]);
+        else dispatch(&events[i], p->fd == pmhid_fd);
+    }
+    return true;
+}
+
+static int run(struct pollfd *inputs, int count)
+{
+    uint32_t last = 0;
+    int remaining = count;
+    while (!interrupted && !wb_done()) {
+        struct timespec ts;
+        if (clock_gettime(CLOCK_MONOTONIC, &ts) < 0)
+            return EXIT_FAILURE;
+        uint32_t now = (uint32_t)ts.tv_sec * 1000u + (uint32_t)ts.tv_nsec / 1000000u;
+        if (last) lv_tick_inc(now - last);
+        last = now;
+        wb_tick();
+        uint32_t delay = lv_timer_handler();
+        /* Bound the idle wait for nonblocking serial and CAN reads. */
+        int wait = delay > 20 ? 20 : (delay ? (int)delay : 1);
+        if (poll(inputs, count, wait) < 0) {
+            if (errno == EINTR) continue;
+            return EXIT_FAILURE;
+        }
+        for (int i = 0; i < count && !interrupted && !wb_done(); ++i) {
+            if (inputs[i].fd >= 0 && !read_input(&inputs[i])) {
+                close(inputs[i].fd);
+                inputs[i].fd = -1;
+                if (--remaining == 0) return EXIT_FAILURE;
+            }
+        }
+    }
+    return interrupted ? EXIT_FAILURE : EXIT_SUCCESS;
+}
+
+int main(int argc, char **argv)
+{
+    if (argc > 2 || (argc == 2 && strcmp(argv[1], "--held-start"))) {
+        fprintf(stderr, "usage: %s [--held-start]\n", argv[0]);
+        return EXIT_FAILURE;
+    }
+    struct sigaction sa = {.sa_handler = stop};
+    sigemptyset(&sa.sa_mask);
+    sigaction(SIGINT, &sa, NULL);
+    sigaction(SIGTERM, &sa, NULL);
+    sigaction(SIGHUP, &sa, NULL);
+    sigaction(SIGUSR1, &sa, NULL);
+
+    int result = EXIT_FAILURE;
+    struct pollfd inputs[MAX_INPUTS];
+    int count = open_inputs(inputs);
+    if (argc == 2) {
+        for (int i = 0; i < count; ++i)
+            if (held_start(inputs[i].fd)) result = EXIT_SUCCESS;
+    } else if (!count) {
+        fprintf(stderr, "workbench: no usable controller\n");
+    } else {
+        int fd = open_fb();
+        if (fd >= 0) {
+            lv_init();
+            lv_disp_draw_buf_t buffer;
+            lv_disp_drv_t driver;
+            lv_disp_draw_buf_init(&buffer, pixels, NULL, PANEL_W * ROWS);
+            lv_disp_drv_init(&driver);
+            driver.hor_res = PANEL_W;
+            driver.ver_res = PANEL_H;
+            driver.draw_buf = &buffer;
+            driver.flush_cb = flush;
+            if (lv_disp_drv_register(&driver)) {
+                if (touch_fd >= 0) wb_enable_touch();
+                wb_init();
+                result = run(inputs, count);
+                wb_shutdown();
+            }
+            munmap(mapping, fix.smem_len);
+            close(fd);
+        }
+    }
+    for (int i = 0; i < count; ++i)
+        if (inputs[i].fd >= 0) close(inputs[i].fd);
+    return result;
+}

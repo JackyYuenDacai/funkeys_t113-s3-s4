@@ -88,6 +88,19 @@ brightness set $(brightness get) >/dev/null 2>&1
 # Start Assembly tests (blocking process)
 assembly_tests >/dev/null 2>&1
 
+# The Games tile and all startup failures continue through Instant Play.
+# Only the automatic console login owns the LCD. Respect the frontend
+# maintenance flags and leave SSH sessions and running games alone.
+case "$(tty 2>/dev/null)" in
+    /dev/console|/dev/ttyS0)
+        if [ -x /usr/bin/funkey-workbench ] && [ ! -e /var/lock/frontend.lock ] &&
+           [ ! -e /mnt/disable_frontend ] && [ ! -e /mnt/prevent_launcher ] &&
+           { [ ! -f /mnt/FunKey/workbench/games-first ] || /usr/bin/funkey-workbench --held-start; }; then
+            /usr/bin/funkey-workbench || echo "Workbench unavailable, continuing to Games"
+        fi
+        ;;
+esac
+
 # Restart saved application/game if any
 instant_play load
 

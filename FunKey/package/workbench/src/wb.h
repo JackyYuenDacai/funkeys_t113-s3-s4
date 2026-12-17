@@ -1,0 +1,46 @@
+#ifndef FUNKEY_WORKBENCH_H
+#define FUNKEY_WORKBENCH_H
+
+#include <stdbool.h>
+#include <stddef.h>
+
+enum key { WB_UP, WB_DOWN, WB_LEFT, WB_RIGHT, WB_A, WB_B, WB_START };
+enum page {
+    PAGE_HOME, PAGE_CAN, PAGE_SERIAL, PAGE_I2C, PAGE_GPIO,
+    PAGE_LOGS, PAGE_TOOLS, PAGE_GAMES, PAGE_SETTINGS,
+    PAGE_DISPLAY, PAGE_SYSTEM, PAGE_COLORS, PAGE_BUTTONS, PAGE_LOG_VIEW
+};
+
+#define WB_ROWS 10
+#define WB_COLS 64
+#define WB_SERIAL_BYTES 8192
+#define WB_BYTES_PER_ROW 12
+struct view {
+    char title[40], subtitle[80], lines[WB_ROWS][WB_COLS], hint[96];
+    int selected;
+};
+
+void wb_init(void);
+void wb_enable_touch(void);
+void wb_tap(int x, int y);
+void wb_key(enum key key);
+void wb_tick(void);
+void wb_home(void);
+bool wb_done(void);
+void wb_shutdown(void);
+int wb_save_log(const char *prefix, const char *data, size_t len);
+int wb_logs(char lines[][WB_COLS], int cap);
+int wb_read_log(const char *name, char lines[][WB_COLS], int cap);
+int wb_games_first(bool enabled);
+bool wb_games_enabled(void);
+int wb_battery(void);
+int wb_inspect(enum page page, char lines[][WB_COLS], int cap);
+
+void debug_enter(enum page page);
+void debug_leave(void);
+void debug_key(enum key key);
+void debug_tap_row(int row);
+bool debug_tick(void);
+void debug_view(struct view *v);
+
+#endif

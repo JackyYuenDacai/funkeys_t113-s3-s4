@@ -1,6 +1,11 @@
 <!-- ![FunKey-OS Build](https://github.com/FunKey-Project/FunKey-OS/workflows/FunKey-OS%20Build/badge.svg) -->
 # FunKey-OS
 
+On the T113 MIPI branch, [FunKey Workbench](FunKey/package/workbench/README.md)
+provides CAN and serial monitors, GPIO and I2C inspection, saved captures
+and display diagnostics. Select **Games** to continue to Instant Play or
+the game library.
+
 ## Intro
 This repository contains all the sources required to build FunKey-OS, the Open-Source firmware at the heart of the [FunKey S retro-gaming console](https://www.funkey-project.com/).
 

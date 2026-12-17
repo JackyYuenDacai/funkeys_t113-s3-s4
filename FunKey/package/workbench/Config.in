@@ -1,0 +1,6 @@
+config BR2_PACKAGE_WORKBENCH
+	bool "FunKey Workbench"
+	depends on BR2_USE_MMU
+	help
+	  Native controller-operated LVGL 8 launcher for the 1080x1240
+	  G1392 display with SocketCAN, serial and board inspection tools.
