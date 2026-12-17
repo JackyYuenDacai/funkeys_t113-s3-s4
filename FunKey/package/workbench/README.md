@@ -166,7 +166,7 @@ Nintendo DS → Choose emulator → DraStic**. Config, saves and states
 live under `/mnt/FunKey/drastic`. A transient working directory under
 `/run` points at those files and the read-only assets.
 
-The Buildroot package pins [JackyYuenDacai/nds at ac75f875](https://github.com/JackyYuenDacai/nds/commit/ac75f87585bc28b6a725842b233d230292e62a79)
+The Buildroot package pins [JackyYuenDacai/nds at b7bcd596](https://github.com/JackyYuenDacai/nds/commit/b7bcd596a68b418e89bd82fffeb939606ef7b0e0)
 from `t113-s4`. Build with Python 3.9+, dpkg-deb and an ARMHF glibc
 cross compiler. Set `STEWARD_NDS_CROSS` to override the default
 `arm-linux-gnueabihf-` prefix. The package runs the T113 scaler tests,
@@ -179,7 +179,11 @@ scaling to avoid an unsafe framebuffer export on this board. Run
 without taking over the screen. The packaged port also accepts one Linux
 gamepad alongside the keyboard and touchscreen. Cross, Circle, Triangle
 and Square map to A, B, X and Y. Options and Share map to Start and
-Select. PS acts as the NDS Menu key. Use the configured touchscreen
+Select. With a working touchscreen, the panel owns the stylus. L2 alone
+cannot redirect movement or A to the stylus. Menu + L2 still saves.
+The game uses a private 44.1 kHz ALSA profile to request the full
+8,192-frame buffer from the codec. Set `NDS_AUDIO=system` to use the shared
+mixer instead. PS acts as the NDS Menu key. Use the configured touchscreen
 gesture for the T113Boy System Menu during play. See
 `/usr/games/drastic/t113-README.md` for the keyboard and menu shortcuts.
 

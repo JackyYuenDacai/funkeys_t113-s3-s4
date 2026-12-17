@@ -1,6 +1,6 @@
 # JackyYuenDacai/nds t113-s4. The binary core needs glibc, unlike the
 # system toolchain. Keep its entire runtime private to this application.
-STEWARD_NDS_VERSION = ac75f87585bc28b6a725842b233d230292e62a79
+STEWARD_NDS_VERSION = b7bcd596a68b418e89bd82fffeb939606ef7b0e0
 STEWARD_NDS_SITE_METHOD = git
 STEWARD_NDS_SITE = https://github.com/JackyYuenDacai/nds.git
 STEWARD_NDS_LICENSE = LGPL-2.1, Proprietary (DraStic)
@@ -15,7 +15,6 @@ STEWARD_NDS_EXTRA_DOWNLOADS = \
 	$(STEWARD_NDS_POOL)/j/json-c/libjson-c-dev_0.15-2build4_armhf.deb
 
 define STEWARD_NDS_BUILD_CMDS
-	$(INSTALL) -m 0644 $(BR2_EXTERNAL_FUNKEY_PATH)/package/workbench/src/gamepad.h $(@D)/t113/gamepad.h
 	set -e; for f in $(notdir $(STEWARD_NDS_EXTRA_DOWNLOADS)); do \
 		dpkg-deb -x "$(STEWARD_NDS_DL_DIR)/$$f" "$(@D)/armhf"; \
 	done

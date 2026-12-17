@@ -49,5 +49,11 @@ cd "$run"
 export HOME="$PWD"
 # Execute the core as the main ELF. Invoking ld.so as the executable
 # can place the heap inside DraStic's fixed low-address DS mapping.
+# Give the core its native 44.1 kHz buffer without changing the system mixer.
+if [ "${NDS_AUDIO:-auto}" != system ] && [ -z "${ALSA_CONFIG_PATH:-}" ] &&
+   [ -r "$bin/t113boy-alsa.conf" ] && [ -d /proc/asound/audiocodec ] &&
+   grep -qs 'Soft Volume Master' /etc/asound.conf; then
+    export ALSA_CONFIG_PATH="$bin/t113boy-alsa.conf"
+fi
 export LD_LIBRARY_PATH="$lib" LD_PRELOAD="$lib/libdtr.so"
 exec "$bin/drastic" "$1"
