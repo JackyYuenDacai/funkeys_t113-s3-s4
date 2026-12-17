@@ -6,6 +6,13 @@ BOARD_DIR="$(dirname $0)/../../output/images"
 echo ------${BOARD_COMMON_DIR}
 echo ++++++${BOARD_DIR}
 
+# Older local overlays shipped a standalone PMHID binary. Keep that path
+# pointing at the module compiled for this kernel.
+for module in "${TARGET_DIR}"/lib/modules/*/extra/t113boy-pmhid.ko; do
+    [ -f "$module" ] || continue
+    ln -sf "${module#"${TARGET_DIR}/lib/"}" "${TARGET_DIR}/lib/t113boy-pmhid.ko"
+done
+
 # Add local path to init scripts
 sed -i '3iexport PATH=/sbin:/usr/sbin:/bin:/usr/bin:/usr/local/sbin:/usr/local/bin' ${TARGET_DIR}/etc/init.d/rcK
 sed -i '3iexport PATH=/sbin:/usr/sbin:/bin:/usr/bin:/usr/local/sbin:/usr/local/bin' ${TARGET_DIR}/etc/init.d/rcS

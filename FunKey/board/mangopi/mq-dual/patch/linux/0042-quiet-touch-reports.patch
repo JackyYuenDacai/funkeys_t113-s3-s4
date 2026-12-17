@@ -1,0 +1,47 @@
+Subject: [PATCH] Input: lge_sub: keep normal touch reports off the console
+
+The SW42000 IRQ thread holds the touch lock while reporting input. Remove
+the per-report buffer dump and use the existing ABS debug bit for contact
+logs so a drag does not flood the 115200 baud console. Keep timestamps,
+multitouch reporting and error diagnostics intact.
+
+--- a/drivers/input/touchscreen/lge_sub/touch_sub_core.c
++++ b/drivers/input/touchscreen/lge_sub/touch_sub_core.c
+@@ -100,11 +100,6 @@
+ 
+ void touch_sub_report_event(struct touch_sub_core_data *ts)
+ {
+-	printk(KERN_ERR "[TOUCH_DEBUG] input_dev=%p, vals=%p, num_vals=%u, max_vals=%u\n",
+-           ts->input,
+-           ts->input ? ts->input->vals : NULL,
+-           ts->input ? ts->input->num_vals : 0,
+-           ts->input ? ts->input->max_vals : 0);
+ 	u16 old_mask = ts->old_mask;
+ 	u16 new_mask = ts->new_mask;
+ 	u16 press_mask = 0;
+@@ -162,10 +157,10 @@
+ 
+ 			if (press_mask & (1 << i)) {
+ 				if (hide_lockscreen_coord) {
+-					TOUCH_I("%d finger pressed:<%d>(xxxx,xxxx,xxxx)\n",
++					TOUCH_D(ABS, "%d finger pressed:<%d>(xxxx,xxxx,xxxx)\n",
+ 							ts->tcount, i);
+ 				} else {
+-					TOUCH_I("%d finger pressed:<%d>(%4d,%4d,%4d)\n",
++					TOUCH_D(ABS, "%d finger pressed:<%d>(%4d,%4d,%4d)\n",
+ 							ts->tcount,
+ 							i,
+ 							ts->tdata[i].x,
+@@ -178,10 +173,10 @@
+ 
+ 			input_mt_report_slot_state(ts->input, MT_TOOL_FINGER, false);
+ 			if (hide_lockscreen_coord) {
+-				TOUCH_I(" finger released:<%d>(xxxx,xxxx,xxxx)\n",
++				TOUCH_D(ABS, " finger released:<%d>(xxxx,xxxx,xxxx)\n",
+ 						i);
+ 			} else {
+-				TOUCH_I(" finger released:<%d>(%4d,%4d,%4d)\n",
++				TOUCH_D(ABS, " finger released:<%d>(%4d,%4d,%4d)\n",
+ 						i,
+ 						ts->tdata[i].x,
+ 						ts->tdata[i].y,

@@ -1,0 +1,6 @@
+config BR2_PACKAGE_T113BOY_PMHID
+	bool "T113Boy STM32 PMHID"
+	depends on BR2_LINUX_KERNEL
+	help
+	  Build the STM32 I2C joystick, battery and power control driver
+	  for boards with a t113boy,pmhid device tree node.
