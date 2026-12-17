@@ -45,6 +45,16 @@ fail:
     return -error;
 }
 
+const char *wb_library_directory(void)
+{
+    int fd = storage(false, true);
+    if (fd < 0) return NULL;
+    close(fd);
+    static char dir[512];
+    int n = snprintf(dir, sizeof(dir), "%s/FunKey/workbench", WB_MOUNT);
+    return n > 0 && (size_t)n < sizeof(dir) ? dir : NULL;
+}
+
 bool wb_games_enabled(void)
 {
     int dir = storage(false, false);

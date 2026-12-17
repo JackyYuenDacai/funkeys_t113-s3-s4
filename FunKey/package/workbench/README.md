@@ -13,12 +13,82 @@ Use the D-pad to move, A to select and B to go back. Start opens All Tools
 from the home screen. On a touchscreen, tap a tile or use the arrow, A
 and B buttons at the bottom of a tool. Tap the color bars to exit.
 
-**Games** leaves Workbench and runs the existing Instant Play and frontend
-sequence. **Settings** lets you make Games the default. Hold Start or keep
+**Games** opens the ROM library. **Games → Classic launcher** leaves
+Workbench and runs the original frontend. When a saved session is pending,
+**Resume Instant Play** takes its place so the session is preserved.
+**Settings → Classic** starts the original sequence at boot. Hold Start or keep
 a finger on the screen through the end of boot to enter Workbench once.
 The setting lives in `/mnt/FunKey/workbench/games-first`. If fb0 is
 incompatible, no suitable input is available, or the last input disappears,
 boot continues to the existing launcher. Menu or Esc also exits.
+
+## ROMs and emulators
+
+1. Choose **Games → Browse ROMs**, a system, and a title. Each system shows
+   its folder. The list includes subfolders. Left and right page through a
+   long list. Choose **Search titles** or press Start for the alphabet and
+   number keypad. Select **Find** or press Start to filter. To reset the
+   filter, select **Clear** and **Find**. Reopen the system to rescan it.
+2. Open **Choose emulator** to see the compatible standalone programs and
+   PicoArch cores. Missing programs appear with their expected paths.
+   Select an installed one, then **Play**. Only the Linux build runs an
+   emulator. Workbench releases its input devices and framebuffer while
+   the game runs, then reopens them and restores the list on return.
+3. **Use as system default** remembers the choice for future ROMs. **Games
+   → Emulators** lets you change it without opening a ROM. Automatic picks
+   the first installed match for that file type. Recent titles prefer the
+   last emulator used if it remains available.
+
+The library keeps up to 64 favorites, 12 recent titles and system defaults
+in `/mnt/FunKey/workbench/library.tsv`. It stores IDs and relative paths.
+If storage is unavailable it falls back to session memory. A scan indexes
+one system at a time, up to 16 levels of subfolders, 16,384 files and 1 MiB
+of filenames. A partial listing is marked in the header.
+
+The [catalog](src/catalog.c) maps 16 system folders, including
+`/mnt/Game Boy Advance`, `/mnt/PS1` and `/mnt/NDS`. Use the matching
+folder for ambiguous extensions such as ZIP or BIN. The Linux launcher uses
+fixed executables under `/usr/games` and checks for PicoArch cores in
+`/mnt/FunKey/.sdlretro/cores` and `/mnt/Libretro/cores`. Install only trusted
+cores because they execute native code. The catalog checks installed files
+and format compatibility. BIOS files and emulator dependencies still need
+to be present. No ROMs or emulator binaries are bundled with Workbench.
+
+## Windows simulator
+
+Open **FunKey-Workbench.exe** in a writable folder on 64-bit Windows 10
+or 11. It creates a private `mock-sd` folder beside the executable only
+on first use. Its 29 fictional titles and emulator entries are empty
+files. PC launches show the selected ROM, program and core. The simulator
+uses the same LVGL renderer and controller as the device, simulates bus
+traffic and never executes the mock files. Favorites, recents and emulator
+choices persist inside the mock card. Debug logs and boot preferences
+stay in memory.
+
+| Control | PC input |
+| --- | --- |
+| Move or page | Arrow keys or click the on-screen controls |
+| Select | Enter, A or a click |
+| Back | Escape, Backspace or B |
+| Start | Space or S |
+
+Try **Games → Browse ROMs → Game Boy Advance → Alpine Run → Choose emulator**.
+Switch between native gpSP and PicoArch, then select Play. Nintendo DS
+demonstrates a missing emulator. For custom listings, add filenames under
+the matching `mock-sd/mnt` folder. You never need to copy a real ROM.
+
+To rebuild from the repository root with MinGW GCC, CMake 3.20 or later,
+and Ninja on PATH, run the following PowerShell command. It builds the
+program, runs the headless tests and copies the standalone executable
+to `FunKey/package/workbench/pc/dist/`. The build and sample files are
+excluded from version control.
+
+```powershell
+& .\FunKey\package\workbench\pc\build.ps1
+```
+
+Run `FunKey-Workbench.exe --self-test` against the unmodified demo layout
+to test the complete selection and mock launch flow without opening a window.
 
 ## Interface tools
 

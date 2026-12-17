@@ -326,7 +326,7 @@ static bool read_input(struct pollfd *p)
     if (bytes < 0) return errno == EAGAIN || errno == EINTR;
     if (!bytes || bytes % sizeof(events[0])) return false;
     size_t count = (size_t)bytes / sizeof(events[0]);
-    for (size_t i = 0; i < count && !interrupted && !wb_done(); ++i) {
+    for (size_t i = 0; i < count && !interrupted && !wb_done() && !wb_play_pending(); ++i) {
         if (p->fd == touch_fd) touch_event(&events[i]);
         else dispatch(&events[i], p->fd == pmhid_fd);
     }
@@ -337,7 +337,7 @@ static int run(struct pollfd *inputs, int count)
 {
     uint32_t last = 0;
     int remaining = count;
-    while (!interrupted && !wb_done()) {
+    while (!interrupted && !wb_done() && !wb_play_pending()) {
         struct timespec ts;
         if (clock_gettime(CLOCK_MONOTONIC, &ts) < 0)
             return EXIT_FAILURE;
@@ -352,7 +352,7 @@ static int run(struct pollfd *inputs, int count)
             if (errno == EINTR) continue;
             return EXIT_FAILURE;
         }
-        for (int i = 0; i < count && !interrupted && !wb_done(); ++i) {
+        for (int i = 0; i < count && !interrupted && !wb_done() && !wb_play_pending(); ++i) {
             if (inputs[i].fd >= 0 && !read_input(&inputs[i])) {
                 close(inputs[i].fd);
                 inputs[i].fd = -1;
@@ -361,6 +361,14 @@ static int run(struct pollfd *inputs, int count)
         }
     }
     return interrupted ? EXIT_FAILURE : EXIT_SUCCESS;
+}
+
+static void release_inputs(struct pollfd *inputs, int count)
+{
+    for (int i = 0; i < count; i++)
+        if (inputs[i].fd >= 0) close(inputs[i].fd);
+    pmhid_fd = touch_fd = -1;
+    memset(&touch, 0, sizeof(touch));
 }
 
 int main(int argc, char **argv)
@@ -400,13 +408,30 @@ int main(int argc, char **argv)
                 if (touch_fd >= 0) wb_enable_touch();
                 wb_init();
                 result = run(inputs, count);
+                while (result == EXIT_SUCCESS && !interrupted && wb_play_pending()) {
+                    /* Drop stale input and the fb mapping before starting the
+                     * emulator. SDL may pan or reconfigure fb0 while we wait. */
+                    lv_refr_now(NULL);
+                    release_inputs(inputs, count);
+                    munmap(mapping, fix.smem_len);
+                    close(fd);
+                    wb_play_selected();
+                    count = open_inputs(inputs);
+                    fd = open_fb();
+                    if (fd < 0 || !count || interrupted) {
+                        result = EXIT_FAILURE;
+                        break;
+                    }
+                    result = run(inputs, count);
+                }
                 wb_shutdown();
             }
-            munmap(mapping, fix.smem_len);
-            close(fd);
+            if (fd >= 0) {
+                munmap(mapping, fix.smem_len);
+                close(fd);
+            }
         }
     }
-    for (int i = 0; i < count; ++i)
-        if (inputs[i].fd >= 0) close(inputs[i].fd);
+    release_inputs(inputs, count);
     return result;
 }

@@ -12,6 +12,7 @@
 #define LV_FONT_MONTSERRAT_32 1
 #define LV_FONT_MONTSERRAT_40 1
 #define LV_FONT_MONTSERRAT_48 1
+#define LV_FONT_SIMSUN_16_CJK 1
 #define LV_FONT_DEFAULT &lv_font_montserrat_28
 #define LV_USE_THEME_DEFAULT 0
 #define LV_USE_THEME_BASIC 0

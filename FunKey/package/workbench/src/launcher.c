@@ -1,6 +1,7 @@
 /* Workbench controller. Keep page transitions separate from painting and I/O. */
 #include "wb.h"
 #include "render.h"
+#include "games.h"
 #include "lvgl.h"
 
 #include <stdio.h>
@@ -60,6 +61,8 @@ static void enter(enum page page)
 {
     if (debug_page())
         debug_leave();
+    if (state.page == PAGE_GAMES)
+        games_leave();
     state.page = page;
     state.message[0] = 0;
     state.row = state.count = 0;
@@ -68,7 +71,7 @@ static void enter(enum page page)
         debug_enter(page);
         break;
     case PAGE_GAMES:
-        state.done = true;
+        games_enter();
         break;
     case PAGE_LOGS: case PAGE_LOG_VIEW: case PAGE_I2C:
     case PAGE_GPIO: case PAGE_DISPLAY: case PAGE_SYSTEM:
@@ -120,19 +123,22 @@ static void make_view(struct view *v)
     case PAGE_SETTINGS:
         SET(v->subtitle, "Choose the default startup screen");
         SET(v->lines[0], "Workbench    %s", state.games_first ? "" : "[selected]");
-        SET(v->lines[1], "Games        %s", state.games_first ? "[selected]" : "");
-        SET(v->lines[3], "Games uses Instant Play and the library.");
+        SET(v->lines[1], "Classic      %s", state.games_first ? "[selected]" : "");
+        SET(v->lines[3], "Classic uses Instant Play and GMenu2X.");
         SET(v->lines[5], "Hold Start or touch at boot to open");
-        SET(v->lines[6], "Workbench once from Games mode.");
+        SET(v->lines[6], "Workbench once from Classic mode.");
         SET(v->lines[9], "%.44s", state.message);
         v->selected = state.row;
         break;
     case PAGE_BUTTONS:
         SET(v->subtitle, "Controller input");
-        SET(v->lines[3], "Last key     %s", state.message);
+        SET(v->lines[3], "Last key     %.30s", state.message);
         SET(v->hint, "Press B to return");
         break;
-    case PAGE_COLORS: case PAGE_GAMES:
+    case PAGE_GAMES:
+        games_view(v);
+        break;
+    case PAGE_COLORS:
         break;
     default: {
         bool list = state.page == PAGE_LOGS;
@@ -175,8 +181,33 @@ void wb_init(void)
 
 bool wb_done(void) { return state.done; }
 
+void wb_reopen(void)
+{
+    state.done = false;
+    enter(PAGE_HOME);
+    refresh();
+}
+
+bool wb_play_pending(void) { return state.page == PAGE_GAMES && games_pending(); }
+
+void wb_play_selected(void)
+{
+    if (!wb_play_pending()) return;
+    games_run();
+    refresh();
+    lv_obj_invalidate(lv_scr_act());
+}
+
+static void game_action(enum game_action action)
+{
+    if (action == GAME_HOME) wb_home();
+    if (action == GAME_CLASSIC) state.done = true;
+}
+
 void wb_shutdown(void)
 {
+    if (state.page == PAGE_GAMES)
+        games_leave();
     if (debug_page())
         debug_leave();
 }
@@ -205,9 +236,11 @@ static void list_key(enum key key)
 
 void wb_key(enum key key)
 {
-    if (state.done || (unsigned)key >= (unsigned)COUNT(buttons))
+    if (state.done || wb_play_pending() || (unsigned)key >= (unsigned)COUNT(buttons))
         return;
-    if (debug_page()) {
+    if (state.page == PAGE_GAMES) {
+        game_action(games_key(key));
+    } else if (debug_page()) {
         debug_key(key);
     } else if (state.page == PAGE_HOME) {
         if (key == WB_UP) state.tile = (state.tile + COUNT(home) - 2) % COUNT(home);
@@ -257,7 +290,7 @@ void wb_enable_touch(void)
 
 void wb_tap(int x, int y)
 {
-    if (!has_touch || state.done) return;
+    if (!has_touch || state.done || wb_play_pending()) return;
     if (state.page == PAGE_HOME) {
         int tile = render_tile_at(x, y);
         if (tile >= 0) {
@@ -273,6 +306,14 @@ void wb_tap(int x, int y)
     int key = render_key_at(x, y);
     if (key >= 0) {
         wb_key((enum key)key);
+        return;
+    }
+    if (state.page == PAGE_GAMES) {
+        int index = render_game_item(x, y, games_keyboard());
+        if (index >= 0) {
+            game_action(games_tap(index));
+            if (!state.done) refresh();
+        }
         return;
     }
     int row = render_row_at(x, y);

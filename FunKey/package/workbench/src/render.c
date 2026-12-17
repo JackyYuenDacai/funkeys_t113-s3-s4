@@ -1,4 +1,5 @@
 #include "render.h"
+#include "games.h"
 #include "lvgl.h"
 
 #include <stdio.h>
@@ -71,6 +72,24 @@ static void text(int x, int center, int w, const char *s, const lv_font_t *font,
         if (lv_txt_get_width(s, strlen(s), font, 0, LV_TEXT_FLAG_NONE) <= w) break;
         font = sizes[i];
     }
+    lv_font_t game_font;
+    char shortened[100];
+    if (current == PAGE_GAMES) {
+        game_font = *font;
+        game_font.fallback = &lv_font_simsun_16_cjk;
+        font = &game_font;
+        if (lv_txt_get_width(s, strlen(s), font, 0, LV_TEXT_FLAG_NONE) > w) {
+            size_t n = strlen(s);
+            if (n > sizeof(shortened) - 4) n = sizeof(shortened) - 4;
+            memcpy(shortened, s, n);
+            do {
+                if (n) n--;
+                while (n && ((unsigned char)s[n] & 0xc0) == 0x80) n--;
+                strcpy(shortened + n, "...");
+            } while (n && lv_txt_get_width(shortened, n + 3, font, 0, LV_TEXT_FLAG_NONE) > w);
+            s = shortened;
+        }
+    }
     int y = center - font->line_height / 2;
     lv_area_t area = {x, y, x + w - 1, y + font->line_height - 1};
     lv_draw_label_dsc_t label;
@@ -93,6 +112,10 @@ static void status(void)
 {
     cross(42, 35, 60, MINT);
     text(122, 65, 380, "FunKey", &lv_font_montserrat_48, WHITE, LV_TEXT_ALIGN_LEFT);
+#ifdef WB_PC
+    box(370, 40, 174, 50, 22, TILE);
+    text(370, 65, 174, "PC DEMO", &lv_font_montserrat_24, SKY, LV_TEXT_ALIGN_CENTER);
+#endif
     if (charge < 0) {
         text(700, 65, 334, "T113", &lv_font_montserrat_32, FAINT, LV_TEXT_ALIGN_RIGHT);
         return;
@@ -269,6 +292,108 @@ static void home_screen(void)
     }
 }
 
+enum { CARD_TOP = 266, CARD_STEP = 121, CARD_H = 110, KBD_TOP = 302, KBD_STEP = 148 };
+
+int render_game_item(int x, int y, bool keyboard)
+{
+    if (x < 28 || x >= 1052) return -1;
+    if (keyboard) {
+        int dy = y - KBD_TOP;
+        if (dy < 0 || dy >= 5 * KBD_STEP || dy % KBD_STEP >= 130 || (x - 28) % 128 >= 118)
+            return -1;
+        return (dy / KBD_STEP) * 8 + (x - 28) / 128;
+    }
+    int dy = y - CARD_TOP;
+    if (dy < 0 || dy >= GAME_ROWS * CARD_STEP || dy % CARD_STEP >= CARD_H) return -1;
+    return dy / CARD_STEP;
+}
+
+static unsigned icon_color(enum game_icon icon)
+{
+    switch (icon) {
+    case GI_WARN: return PEACH;
+    case GI_STAR: return GOLD;
+    case GI_CPU: case GI_ROM: case GI_LAYER: return LILAC;
+    case GI_PLAY: case GI_PAD: case GI_CHECK: return MINT;
+    default: return SKY;
+    }
+}
+
+static void game_icon(enum game_icon icon, int y, unsigned color)
+{
+    static const char *const symbols[] = {
+        [GI_CPU] = LV_SYMBOL_SETTINGS, [GI_LAYER] = LV_SYMBOL_COPY,
+        [GI_CLASSIC] = LV_SYMBOL_HOME, [GI_PLAY] = LV_SYMBOL_PLAY,
+        [GI_CHECK] = LV_SYMBOL_OK, [GI_REFRESH] = LV_SYMBOL_REFRESH,
+        [GI_WARN] = LV_SYMBOL_WARNING, [GI_BACK] = LV_SYMBOL_LEFT
+    };
+    int x = 91;
+    if (icon == GI_STAR) {
+        const int p[][2] = {{0,-28},{8,-9},{29,-9},{12,5},{18,25},{0,13},
+                            {-18,25},{-12,5},{-29,-9},{-8,-9},{0,-28}};
+        for (int i = 0; i < 10; i++)
+            stroke(x+p[i][0], y+p[i][1], x+p[i+1][0], y+p[i+1][1], 6, color);
+    } else if (icon == GI_PAD) {
+        box(x-36, y-22, 72, 44, 18, color);
+        cross(x-27, y-11, 21, NAVY);
+        box(x+7, y+1, 9, 9, 4, NAVY);
+        box(x+17, y-11, 9, 9, 4, NAVY);
+    } else if (icon == GI_ROM) {
+        box(x-23, y-28, 46, 56, 6, color);
+        box(x-16, y-20, 32, 21, 4, NAVY);
+        for (int j = 0; j < 4; j++) box(x-13+j*7, y+13, 4, 12, 1, NAVY);
+    } else if (icon == GI_SEARCH || icon == GI_CLOCK) {
+        int r = icon == GI_CLOCK ? 26 : 21;
+        int o = icon == GI_CLOCK ? 0 : -6;
+        box(x-r+o, y-r+o, 2*r, 2*r, r, color);
+        box(x-r+o+5, y-r+o+5, 2*r-10, 2*r-10, r-5, NAVY);
+        if (icon == GI_CLOCK) {
+            stroke(x,y,x,y-13,5,color);
+            stroke(x,y,x+10,y+6,5,color);
+        } else stroke(x+9,y+9,x+26,y+26,7,color);
+    } else {
+        text(48, y, 86, symbols[icon], &lv_font_montserrat_40, color, LV_TEXT_ALIGN_CENTER);
+    }
+}
+
+static void game_cards(void)
+{
+    text(714, 169, 316, model.indicator, &lv_font_montserrat_28, MINT, LV_TEXT_ALIGN_RIGHT);
+    if (model.keyboard) {
+        for (int i = 0; i < 40; ++i) {
+            int x = 28 + i % 8 * 128, y = KBD_TOP + i / 8 * KBD_STEP;
+            bool active = model.selected == i;
+            box(x, y, 118, 130, 21, active ? MINT : i == 39 ? 0x115651 : TILE);
+            text(x + 6, y + 65, 106, games_key_name(i), &lv_font_montserrat_40,
+                 active ? NAVY : WHITE, LV_TEXT_ALIGN_CENTER);
+        }
+        return;
+    }
+    for (int i = 0; i < GAME_ROWS; i++) {
+        int y = CARD_TOP + i * CARD_STEP;
+        if (!visible(y, CARD_H) || !model.lines[i][0]) continue;
+        const struct game_card *item = &model.cards[i];
+        bool active = i == model.selected;
+        unsigned color = item->unavailable ? PEACH : icon_color(item->icon);
+        if (active) box(28, y, 1024, CARD_H, 26, MINT);
+        int inset = active ? 5 : 0;
+        box(28 + inset, y + inset, 1024 - 2*inset, CARD_H - 2*inset,
+            26 - inset, active ? 0x0b3444 : TILE);
+        game_icon(item->icon, y + 55, color);
+        int right = 1024;
+        if (*item->tag) {
+            int w = 44 + lv_txt_get_width(item->tag, strlen(item->tag),
+                                           &lv_font_montserrat_24, 0, LV_TEXT_FLAG_NONE);
+            box(right-w, y+31, w, 48, 22, NAVY);
+            text(right-w, y+55, w, item->tag, &lv_font_montserrat_24, color, LV_TEXT_ALIGN_CENTER);
+            right -= w + 16;
+        }
+        text(155, y+36, right-155, model.lines[i], &lv_font_montserrat_40,
+             active ? MINT : WHITE, LV_TEXT_ALIGN_LEFT);
+        text(155, y+79, right-155, item->detail, &lv_font_montserrat_24, FAINT, LV_TEXT_ALIGN_LEFT);
+    }
+}
+
 static void paint(lv_event_t *ev)
 {
     ctx = lv_event_get_draw_ctx(ev);
@@ -278,13 +403,14 @@ static void paint(lv_event_t *ev)
         return;
     }
     status();
-    text(42, 168, 956, model.title, &lv_font_montserrat_48, WHITE, LV_TEXT_ALIGN_LEFT);
+    text(42, 168, *model.indicator ? 676 : 956, model.title, &lv_font_montserrat_48, WHITE, LV_TEXT_ALIGN_LEFT);
     if (current == PAGE_HOME) {
         home_screen();
         return;
     }
     text(44, 221, 994, model.subtitle, &lv_font_montserrat_28, SKY, LV_TEXT_ALIGN_LEFT);
-    for (int i = 0; i < WB_ROWS; i++) {
+    if (current == PAGE_GAMES) game_cards();
+    else for (int i = 0; i < WB_ROWS; i++) {
         int y = ROW_Y + 34 + ROW_H * i;
         if (!visible(y, 80)) continue;
         bool active = i == model.selected;
@@ -315,9 +441,20 @@ void render_init(bool touch)
 void render_view(enum page page, const struct view *v, int battery)
 {
     lv_obj_t *screen = lv_scr_act();
-    if (page != current || charge != battery || strcmp(model.title, v->title) ||
+    if (page != current || charge != battery || model.keyboard != v->keyboard ||
+        strcmp(model.indicator, v->indicator) || strcmp(model.title, v->title) ||
         strcmp(model.subtitle, v->subtitle) || strcmp(model.hint, v->hint)) {
         lv_obj_invalidate(screen);
+    } else if (page == PAGE_GAMES) {
+        for (int i = 0; i < (v->keyboard ? 40 : GAME_ROWS); i++) {
+            if ((model.selected == i) == (v->selected == i) &&
+                (v->keyboard || (!strcmp(model.lines[i], v->lines[i]) &&
+                  !memcmp(&model.cards[i], &v->cards[i], sizeof(v->cards[i]))))) continue;
+            int y = v->keyboard ? KBD_TOP + i/8*KBD_STEP : CARD_TOP + i*CARD_STEP;
+            int x = v->keyboard ? 28 + (i%8)*128 : 28;
+            lv_area_t area = {x, y, v->keyboard ? x+117 : 1051, y+(v->keyboard ? 129 : CARD_H-1)};
+            lv_obj_invalidate_area(screen, &area);
+        }
     } else {
         for (int i = 0; i < (page == PAGE_HOME ? 8 : WB_ROWS); i++) {
             if ((model.selected == i) == (v->selected == i) && !strcmp(model.lines[i], v->lines[i]))

@@ -15,9 +15,22 @@ enum page {
 #define WB_COLS 64
 #define WB_SERIAL_BYTES 8192
 #define WB_BYTES_PER_ROW 12
+#define GAME_ROWS 7
+enum game_icon {
+    GI_PAD, GI_STAR, GI_CLOCK, GI_CPU, GI_CLASSIC, GI_ROM, GI_PLAY,
+    GI_CHECK, GI_REFRESH, GI_SEARCH, GI_LAYER, GI_WARN, GI_BACK
+};
+struct game_card {
+    enum game_icon icon;
+    char detail[96], tag[18];
+    bool unavailable;
+};
 struct view {
     char title[40], subtitle[80], lines[WB_ROWS][WB_COLS], hint[96];
     int selected;
+    struct game_card cards[GAME_ROWS];
+    char indicator[28];
+    bool keyboard;
 };
 
 void wb_init(void);
@@ -28,6 +41,9 @@ void wb_tick(void);
 void wb_home(void);
 bool wb_done(void);
 void wb_shutdown(void);
+void wb_reopen(void);
+bool wb_play_pending(void);
+void wb_play_selected(void);
 int wb_save_log(const char *prefix, const char *data, size_t len);
 int wb_logs(char lines[][WB_COLS], int cap);
 int wb_read_log(const char *name, char lines[][WB_COLS], int cap);

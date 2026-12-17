@@ -6,6 +6,7 @@
 void render_init(bool touch);
 int render_tile_at(int x, int y);
 int render_row_at(int x, int y);
+int render_game_item(int x, int y, bool keyboard);
 int render_key_at(int x, int y);
 void render_view(enum page page, const struct view *v, int battery);
 

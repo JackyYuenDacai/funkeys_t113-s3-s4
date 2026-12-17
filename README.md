@@ -3,8 +3,9 @@
 
 On the T113 MIPI branch, [FunKey Workbench](FunKey/package/workbench/README.md)
 provides CAN and serial monitors, GPIO and I2C inspection, saved captures
-and display diagnostics. Select **Games** to continue to Instant Play or
-the game library.
+and display diagnostics. Select **Games** to browse ROMs, choose emulators
+or return to the original launcher. A [Windows simulator](FunKey/package/workbench/README.md#windows-simulator)
+lets you try the same controls with sample data.
 
 ## Intro
 This repository contains all the sources required to build FunKey-OS, the Open-Source firmware at the heart of the [FunKey S retro-gaming console](https://www.funkey-project.com/).

@@ -1,4 +1,5 @@
 #include "wb.h"
+#include "games.h"
 #include "lvgl.h"
 #include "wb_can.h"
 #include "wb_serial.h"
@@ -51,6 +52,13 @@ int wb_serial_write(const void *p, size_t n) { (void)p; (void)n; assert(0); retu
 void wb_serial_close(void) { assert(0); }
 const char *wb_serial_error(void) { return "Unavailable"; }
 int wb_battery(void) { return 78; }
+const char *wb_library_directory(void) { return NULL; }
+int wb_play(const struct wb_emulator *emu, const char *rom, char *err, size_t n)
+{
+    (void)emu; (void)rom; (void)err; (void)n;
+    assert(0);
+    return -1;
+}
 int wb_games_first(bool enabled) { games = enabled; return 0; }
 bool wb_games_enabled(void) { return games; }
 int wb_save_log(const char *prefix, const char *p, size_t n)
@@ -137,6 +145,11 @@ int main(void)
     press(WB_DOWN); press(WB_A);
     assert(games && !wb_done());
     press(WB_B); press(WB_LEFT); press(WB_A);
+    assert(!wb_done());
+    press(WB_DOWN); press(WB_A); /* Empty recently played */
+    wb_tap(220, 308); /* Back to library */
+    press(WB_UP);
+    press(WB_UP); press(WB_A); /* Classic launcher */
     assert(wb_done());
     wb_shutdown();
     lv_mem_monitor_t mem;
