@@ -1,0 +1,7 @@
+# post-build.sh installs the USB-only SSH service at S42dropbear.
+if [ "$interface" = usb0 ] && [ -x /etc/init.d/S42dropbear ]; then
+	case "$reason" in
+		BOUND|REBOOT|IPV4LL|STATIC) /etc/init.d/S42dropbear start ;;
+		EXPIRE|NOCARRIER|DEPARTED|STOP) /etc/init.d/S42dropbear stop ;;
+	esac
+fi

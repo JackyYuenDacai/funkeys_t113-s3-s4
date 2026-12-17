@@ -5,18 +5,28 @@
 
 DAEMON=/sbin/dhcpcd
 CONFIG=/etc/dhcpcd.conf
-PIDFILE=/var/run/dhcpcd.pid
-[ -f /mnt/usbnet ] || exit 0
-[ -f $CONFIG ] || exit 0
+[ -f "$CONFIG" ] || exit 0
+# dhcpcd 9 uses a per-daemon run directory, even in master mode.
+PIDFILE=$("$DAEMON" -P) || exit 1
+[ -n "$PIDFILE" ] || exit 1
 
 case "$1" in
   start)
+	# One link-aware DHCP client. S40network owns wpa_supplicant.
+	interfaces=wlan0
+	if [ -f /mnt/usbnet ]; then
+	  interfaces=wlan0,usb0
+	elif [ ! -d /sys/class/net/wlan0 ]; then
+	  exit 0
+	fi
 	echo -n "Starting dhcpcd: "
-	start-stop-daemon -S -x "$DAEMON" -p "$PIDFILE" -- -f "$CONFIG" > /dev/null 2>&1
+	start-stop-daemon -S -o -x "$DAEMON" -p "$PIDFILE" -- \
+	  -b -C wpa_supplicant -z "$interfaces" -f "$CONFIG"
 	if [ $? -eq 0 ]; then
 	  echo "OK"
 	else
 	  echo "ERROR"
+	  exit 1
 	fi
 	;;
   stop)
@@ -30,7 +40,7 @@ case "$1" in
 	;;
   reload|force-reload)
 	echo -n "Reloading dhcpcd configuration: "
-	"$DAEMON" -s reload >/dev/null 2>&1
+	"$DAEMON" -n >/dev/null 2>&1
 	if [ $? -eq 0 ]; then
 	  echo "OK"
 	else

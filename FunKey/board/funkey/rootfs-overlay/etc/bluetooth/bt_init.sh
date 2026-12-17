@@ -1,23 +1,24 @@
-start_hci_attach()
-{
-        h=`ps | grep "$bt_hciattach" | grep -v grep`
-        [ -n "$h" ] && {
-                killall "$bt_hciattach"
-        }
+# Sourced by S40bluetooth. S04modules has loaded xradio_btlpm on UART1.
+HCIATTACH=/usr/bin/hciattach
+HCI_PID=/run/xradio-hciattach.pid
 
-        # reset_bluetooth_power
+start_hci_attach() {
+	[ ! -d /sys/class/bluetooth/hci0 ] || return 0
+	if [ ! -c /dev/ttyS1 ] || [ ! -s /lib/firmware/fw_xr829_bt.bin ] ||
+	   [ ! -x "$HCIATTACH" ]; then
+		echo "XR829 needs ttyS1, fw_xr829_bt.bin and hciattach" >&2
+		return 1
+	fi
 
-        "$bt_hciattach" -n ttyS1 xradio >/dev/null 2>&1 &
+	# The Xradio backend power-cycles the correct rfkill device and loads
+	# firmware. It must retain the UART after attaching the H4 line discipline.
+	# BlueZ's AutoEnable policy handles arrival of hci0 asynchronously.
+	start-stop-daemon -S -q -o -b -m -p "$HCI_PID" -x "$HCIATTACH" \
+		-- -n -t 10 ttyS1 xradio
+}
 
-        wait_hci0_count=0
-        while true
-        do
-                [ -d /sys/class/bluetooth/hci0 ] && break
-                usleep 100000
-                let wait_hci0_count++
-                [ $wait_hci0_count -eq 70 ] && {
-                        echo "bring up hci0 failed"
-                        exit 1
-                }
-        done
-} 
+stop_hci_attach() {
+	[ -s "$HCI_PID" ] || return 0
+	start-stop-daemon -K -q -o -p "$HCI_PID" -x "$HCIATTACH" || return 1
+	rm -f "$HCI_PID"
+}

@@ -7,6 +7,55 @@ and display diagnostics. Select **Games** to browse ROMs, choose emulators
 or return to the original launcher. A [Windows simulator](FunKey/package/workbench/README.md#windows-simulator)
 lets you try the same controls with sample data.
 
+## Wi-Fi and Bluetooth on the T113 MIPI board
+
+The FunKey image starts the XR829 radios at boot. Wi-Fi uses SDIO1 and
+`wlan0`. Bluetooth uses UART1 (`ttyS1`) and the Xradio firmware loader.
+BlueZ powers on the controller when it appears. Pairing stays manual.
+The `/mnt/usbnet` file is optional and enables USB networking and SSH
+on the USB address. Neither radio needs this file.
+
+### Save a Wi-Fi network
+
+The factory profile has no networks. On the handheld, run `rw` if the
+root filesystem is read-only. Edit `/etc/wpa_supplicant.conf` with
+`nano`, keep the existing control socket settings, and append a WPA2
+profile with your own network name and password.
+
+```ini
+network={
+    ssid="YOUR_NETWORK"
+    psk="YOUR_PASSWORD"
+}
+```
+
+Keep this file private (mode `0600`). If you used `rw`, run `ro` after
+saving. Run `wpa_cli -i wlan0 reconfigure` to connect immediately.
+Future boots use the saved profile and request an address with DHCP.
+Replacing the root filesystem also replaces this profile.
+
+### Check the radios
+
+On the handheld, look for `wpa_state=COMPLETED` and an IPv4 address
+after configuring a network. With no saved networks, the supplicant
+can still answer `PONG`. Bluetooth should report `Powered: yes`.
+
+```sh
+wpa_cli -i wlan0 ping
+wpa_cli -i wlan0 status
+ip -4 addr show dev wlan0
+bluetoothctl show
+```
+
+If a radio is absent, check `rfkill list`, `dmesg | grep -Ei 'xradio|xr829|btlpm|firmware'`
+and the files in `/lib/firmware`. To retry Bluetooth attachment, run
+`/etc/init.d/S40bluetooth restart`. If Wi-Fi hardware appears late,
+run `/etc/init.d/S40network restart` followed by `/etc/init.d/S41dhcpcd restart`.
+Run these from the local console since restarting networking interrupts USB SSH.
+
+Developers can run `sh FunKey/board/funkey/tests/radios.sh` from the
+repository root to exercise boot and shutdown with simulated hardware.
+
 ## Intro
 This repository contains all the sources required to build FunKey-OS, the Open-Source firmware at the heart of the [FunKey S retro-gaming console](https://www.funkey-project.com/).
 
