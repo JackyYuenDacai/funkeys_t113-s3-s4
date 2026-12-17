@@ -9,7 +9,7 @@ Signed-off-by: Jacky Yuen <jackyyuen10@gmail.com>
  1 file changed, 4 insertions(+), 2 deletions(-)
 
 diff --git a/drivers/video/fbdev/sunxi/disp2/disp/lcd/g1392.c b/drivers/video/fbdev/sunxi/disp2/disp/lcd/g1392.c
-index 9a2d89f96..901bc450b 100644
+index 9a2d89f96..b321dc0e0 100644
 --- a/drivers/video/fbdev/sunxi/disp2/disp/lcd/g1392.c
 +++ b/drivers/video/fbdev/sunxi/disp2/disp/lcd/g1392.c
 @@ -124,6 +124,7 @@ static void lcd_cfg_panel_info(struct panel_extend_para *info)

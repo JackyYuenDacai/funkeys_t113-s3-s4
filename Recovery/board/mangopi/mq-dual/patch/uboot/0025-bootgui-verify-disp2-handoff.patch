@@ -1,0 +1,361 @@
+Subject: [PATCH] sunxi: verify the BootGUI framebuffer in the kernel DTB
+
+The early logo uses U-Boot's device tree. The T113 board replaces that
+tree before Linux boots. Check the current tree each time, including the
+last bootm update, and avoid duplicating the reservation on repeated calls.
+
+Only publish a live layer. Reserve the same pages the Linux DISP2 driver
+will free and read back the framebuffer and display properties. Set
+boot_disp last so an incomplete handoff falls back to normal panel init.
+Keep active scanout memory reserved on failure.
+
+---
+diff --git a/drivers/video/sunxi/bootGUI/boot_gui.c b/drivers/video/sunxi/bootGUI/boot_gui.c
+index 20139ae..832edbf 100644
+--- a/drivers/video/sunxi/bootGUI/boot_gui.c
++++ b/drivers/video/sunxi/bootGUI/boot_gui.c
+@@ -21,18 +21,24 @@
+ 
+ int save_disp_cmd(void)
+ {
+-	int i;
++	int i, ret;
++
+ 	for (i = FB_ID_0; i < FRAMEBUFFER_NUM; ++i) {
+-		fb_save_para(i);
++		ret = fb_save_para(i);
++		if (ret)
++			return ret;
+ 	}
+ 	return 0;
+ }
+ 
+ int save_disp_cmdline(void)
+ {
+-	int i;
++	int i, ret;
++
+ 	for (i = FB_ID_0; i < FRAMEBUFFER_NUM; ++i) {
+-		fb_update_cmdline(i);
++		ret = fb_update_cmdline(i);
++		if (ret)
++			return ret;
+ 	}
+ 	return 0;
+ }
+diff --git a/drivers/video/sunxi/bootGUI/fb_con.c b/drivers/video/sunxi/bootGUI/fb_con.c
+index d0dc89a..b700ee8 100644
+--- a/drivers/video/sunxi/bootGUI/fb_con.c
++++ b/drivers/video/sunxi/bootGUI/fb_con.c
+@@ -438,33 +438,64 @@ int fb_set_alpha_mode(unsigned int fb_id,
+ 	}
+ }
+ 
+-/*
+-* fb should be being unlocked when this function is called.
+-*/
++/* Match the allocation and page granularity used by grallocator.c. */
++#define BOOT_FB_PAGE_SIZE 4096
++
++static unsigned long fb_reserve_size(const struct canvas *cv)
++{
++	return ALIGN((unsigned long)cv->stride * cv->height, BOOT_FB_PAGE_SIZE);
++}
++
+ int fb_save_para(unsigned int fb_id)
+ {
+-	framebuffer_t *fb = &s_fb_list[fb_id];
+-	char name[12];
++	framebuffer_t *fb;
++	struct canvas *cv;
++	char name[16];
+ 	char fb_paras[128];
+ 	rect_t *interest_rect;
++	int ret;
+ 
+-	if ((FRAMEBUFFER_NUM <= fb_id)
+-		|| (FB_UNLOCKED != fb->locked)) {
+-		printf("fb_save_para: fb_id(%d), lock=%d\n", fb_id,
+-			(fb_id < FRAMEBUFFER_NUM) ? fb->locked : 0xFF);
++	if (fb_id >= FRAMEBUFFER_NUM)
+ 		return -1;
+-	}
+ 
+-	interest_rect = &(fb->interest_rect);
+-	sprintf(name, "boot_fb%d", fb_id);
+-	sprintf(fb_paras, "%p,%x,%x,%x,%x,%x,%x,%x,%x",
+-		fb->cv->base, fb->cv->width, fb->cv->height, fb->cv->bpp, fb->cv->stride,
+-		interest_rect->left, interest_rect->top, interest_rect->right, interest_rect->bottom);
+-	hal_save_string_to_kernel(name, fb_paras);
++	fb = &s_fb_list[fb_id];
++	cv = fb->cv;
++	snprintf(name, sizeof(name), "boot_fb%u", fb_id);
++	if (fb->locked != FB_UNLOCKED || !cv || !cv->base ||
++	    cv->width <= 0 || cv->height <= 0 || cv->bpp <= 0 ||
++	    cv->stride <= 0 || !hal_fb_is_active(fb->handle, cv->base) ||
++	    !IS_ALIGNED((unsigned long)cv->base, BOOT_FB_PAGE_SIZE)) {
++		printf("DISP2: fb%u not ready for handoff\n", fb_id);
++		ret = -1;
++		goto fail;
++	}
+ 
+-	hal_save_boot_disp(fb->handle);
++	ret = hal_reserve_logo_mem((unsigned long)cv->base, fb_reserve_size(cv));
++	if (ret) {
++		printf("DISP2: framebuffer reservation failed (%d)\n", ret);
++		goto fail;
++	}
+ 
++	interest_rect = &fb->interest_rect;
++	snprintf(fb_paras, sizeof(fb_paras), "%lx,%x,%x,%x,%x,%x,%x,%x,%x",
++		 (unsigned long)cv->base, cv->width, cv->height, cv->bpp,
++		 cv->stride, interest_rect->left, interest_rect->top,
++		 interest_rect->right, interest_rect->bottom);
++	ret = hal_save_string_to_kernel(name, fb_paras);
++	if (ret)
++		goto fail;
++	ret = hal_save_boot_disp(fb->handle);
++	if (ret)
++		goto fail;
++
++	printf("DISP2: %s=%s\n", name, fb_paras);
+ 	return 0;
++
++fail:
++	hal_clear_boot_fb(name);
++	printf("DISP2: fb%u handoff failed (%d), using Linux panel init\n",
++	       fb_id, ret);
++	return ret;
+ }
+ 
+ /**
+@@ -475,22 +506,22 @@ int fb_save_para(unsigned int fb_id)
+  */
+ int fb_update_cmdline(unsigned int fb_id)
+ {
+-	framebuffer_t *fb = &s_fb_list[fb_id];
++	struct canvas *cv;
+ 	char disp_reserve[80];
+-	int ret = 0;
+-	int size = 0;
+-	uint64_t addr = 0;
+-
+-	size = DO_ALIGN(fb->cv->width * fb->cv->bpp >> 3, GR_ALIGN_BYTE) *  fb->cv->height;
+-	if (size && fb->cv->base) {
+-		snprintf(disp_reserve, 80, "%d,0x%p", size, fb->cv->base);
+-		addr = (unsigned long)fb->cv->base;
+-		hal_reserve_logo_mem((uint64_t)addr, (uint64_t)size);
+-		ret = env_set("disp_reserve", disp_reserve);
+-		if (ret)
+-			printf("Set disp_reserve env fail!\n");
+-	} else
+-		printf("Null fb size or addr!\n");
++	int ret;
++
++	/* Recheck the final working_fdt after board setup and logo drawing. */
++	ret = fb_save_para(fb_id);
++	if (ret) {
++		env_set("disp_reserve", NULL);
++		return ret;
++	}
+ 
++	cv = s_fb_list[fb_id].cv;
++	snprintf(disp_reserve, sizeof(disp_reserve), "%lu,0x%lx",
++		 fb_reserve_size(cv), (unsigned long)cv->base);
++	ret = env_set("disp_reserve", disp_reserve);
++	if (ret)
++		printf("DISP2: cannot set disp_reserve (%d)\n", ret);
+ 	return ret;
+ }
+diff --git a/drivers/video/sunxi/bootGUI/video_hal.c b/drivers/video/sunxi/bootGUI/video_hal.c
+index 5ba4977..92a3296 100644
+--- a/drivers/video/sunxi/bootGUI/video_hal.c
++++ b/drivers/video/sunxi/bootGUI/video_hal.c
+@@ -282,10 +282,20 @@ int hal_show_layer(void *handle, char is_show)
+ 	return 0;
+ }
+ 
++int hal_fb_is_active(void *handle, void *base)
++{
++	hal_fb_dev_t *fb_dev = handle;
++
++	return fb_dev && fb_dev->disp_dev && fb_dev->disp_dev->opened &&
++	       (fb_dev->state & FB_SHOW_LAYER) && fb_dev->layer_config &&
++	       _get_layer_addr(fb_dev->layer_config) == base;
++}
++
+ int hal_save_boot_disp(void *handle)
+ {
+ 	int disp_para0, disp_para1 = 0, disp_para2 = 0;
+ 	hal_fb_dev_t *fb_dev = (hal_fb_dev_t *)handle;
++	int ret;
+ 
+ 	disp_para0 = (((fb_dev->disp_dev->type << 8) | fb_dev->disp_dev->mode)
+ 		      << (fb_dev->disp_dev->screen_id * 16));
+@@ -294,8 +304,16 @@ int hal_save_boot_disp(void *handle)
+ 		      (fb_dev->disp_dev->bits << 8) | fb_dev->disp_dev->format);
+ 	disp_para2 = (fb_dev->disp_dev->eotf);
+ 
+-	hal_save_int_to_kernel("boot_disp", disp_para0);
+-	hal_save_int_to_kernel("boot_disp1", disp_para1);
+-	hal_save_int_to_kernel("boot_disp2", disp_para2);
+-	return  0;
++	ret = hal_save_int_to_kernel("boot_disp1", disp_para1);
++	if (ret)
++		return ret;
++	ret = hal_save_int_to_kernel("boot_disp2", disp_para2);
++	if (ret)
++		return ret;
++
++	/* A nonzero boot_disp tells Linux to skip the panel open flow. */
++	ret = hal_save_int_to_kernel("boot_disp", disp_para0);
++	if (!ret)
++		printf("DISP2: boot_disp=0x%08x\n", disp_para0);
++	return ret;
+ }
+diff --git a/drivers/video/sunxi/bootGUI/video_hal.h b/drivers/video/sunxi/bootGUI/video_hal.h
+index d7c7018..d0a582e 100644
+--- a/drivers/video/sunxi/bootGUI/video_hal.h
++++ b/drivers/video/sunxi/bootGUI/video_hal.h
+@@ -83,6 +83,7 @@ int hal_set_layer_geometry(void *handle,
+ 	int width, int height, int bpp, int stride);
+ int hal_set_layer_crop(void *handle, int left, int top, int right, int bottom);
+ int hal_show_layer(void *handle, char is_show);
++int hal_fb_is_active(void *handle, void *base);
+ int hal_save_boot_disp(void *handle);
+ 
+ /* ------- video fb hal : end -------- */
+diff --git a/drivers/video/sunxi/bootGUI/video_misc_hal.c b/drivers/video/sunxi/bootGUI/video_misc_hal.c
+index 935244c..4e14779 100644
+--- a/drivers/video/sunxi/bootGUI/video_misc_hal.c
++++ b/drivers/video/sunxi/bootGUI/video_misc_hal.c
+@@ -26,19 +26,29 @@ DECLARE_GLOBAL_DATA_PTR;
+ 
+ int hal_reserve_logo_mem(uint64_t addr, uint64_t size)
+ {
++	uint64_t base, len;
++	int i, ret, count = fdt_num_mem_rsv(working_fdt);
++
++	if (count < 0)
++		return count;
++
++	/* The logo, board setup and bootm paths may revisit the same DTB. */
++	for (i = 0; i < count; i++) {
++		ret = fdt_get_mem_rsv(working_fdt, i, &base, &len);
++		if (ret)
++			return ret;
++		if (addr == base && size == len)
++			return 0;
++		if (addr < base + len && base < addr + size)
++			return -FDT_ERR_BADVALUE;
++	}
+ 	return fdt_add_mem_rsv(working_fdt, addr, size);
+ }
+ 
+ int get_disp_fdt_node(void)
+ {
+-	int fdt_node = -1;
+-
+-	if (0 <= fdt_node)
+-		return fdt_node;
+-	/* notice: make sure we use the only one nodt "disp". */
+-	fdt_node = fdt_path_offset(working_fdt, DISP_FDT_NODE);
+-	assert(fdt_node >= 0);
+-	return fdt_node;
++	/* The kernel DTB replaces working_fdt after the early logo. */
++	return fdt_path_offset(working_fdt, DISP_FDT_NODE);
+ }
+ 
+ void disp_getprop_by_name(int node, const char *name,
+@@ -50,36 +60,65 @@ void disp_getprop_by_name(int node, const char *name,
+ 	}
+ }
+ 
+-int hal_save_int_to_kernel(char *name, int value)
++void hal_clear_boot_fb(const char *name)
+ {
+-	int ret = -1;
++	int node = get_disp_fdt_node();
++	int ret;
++
++	if (node < 0)
++		return;
++
++	/* Leave active scanout memory reserved, even on a failed handoff. */
++	ret = fdt_setprop_inplace_u32(working_fdt, node, "boot_disp", 0);
++	if (ret && ret != -FDT_ERR_NOTFOUND)
++		printf("DISP2: cannot clear boot_disp (%d)\n", ret);
++	ret = fdt_delprop(working_fdt, node, name);
++	if (ret && ret != -FDT_ERR_NOTFOUND)
++		printf("DISP2: cannot remove %s (%d)\n", name, ret);
++}
+ 
+ #ifndef CONFIG_SUNXI_MULITCORE_BOOT
++static int save_disp_property(const char *name, const void *data, int len)
++{
+ 	int node = get_disp_fdt_node();
+-	ret = fdt_setprop_u32(working_fdt, node, name, (uint32_t)value);
++	const void *saved;
++	int actual, ret;
++
++	if (node < 0)
++		return node;
++
++	ret = fdt_setprop(working_fdt, node, name, data, len);
++	if (!ret) {
++		saved = fdt_getprop(working_fdt, node, name, &actual);
++		if (!saved || actual != len || memcmp(saved, data, len))
++			ret = -FDT_ERR_BADVALUE;
++	}
++	if (ret)
++		printf("DISP2: cannot publish %s (%d)\n", name, ret);
++	return ret;
++}
++#endif
++
++int hal_save_int_to_kernel(char *name, int value)
++{
++#ifndef CONFIG_SUNXI_MULITCORE_BOOT
++	fdt32_t data = cpu_to_fdt32(value);
++
++	return save_disp_property(name, &data, sizeof(data));
+ #else
+-	ret = sunxi_fdt_getprop_store(working_fdt,
++	return sunxi_fdt_getprop_store(working_fdt,
+ 		DISP_FDT_NODE, name, (uint32_t)value);
+ #endif
+-	/*pr_msg("save_int_to_kernel %s.%s(0x%x) code:%s\n",*/
+-		/*DISP_FDT_NODE, name, value, fdt_strerror(ret));*/
+-	return ret;
+ }
+ 
+ int hal_save_string_to_kernel(char *name, char *str)
+ {
+-	int ret = -1;
+-
+ #ifndef CONFIG_SUNXI_MULITCORE_BOOT
+-	int node = get_disp_fdt_node();
+-	ret = fdt_setprop_string(working_fdt, node, name, str);
++	return save_disp_property(name, str, strlen(str) + 1);
+ #else
+-	ret = sunxi_fdt_getprop_store_string(working_fdt,
++	return sunxi_fdt_getprop_store_string(working_fdt,
+ 		DISP_FDT_NODE, name, str);
+ #endif
+-	/*pr_msg("save_string_to_kernel %s.%s(%s). ret-code:%s\n",*/
+-		/*DISP_FDT_NODE, name, str, fdt_strerror(ret));*/
+-	return ret;
+ }
+ 
+ int hal_get_disp_device_config(int type, void *config)
+diff --git a/drivers/video/sunxi/bootGUI/video_misc_hal.h b/drivers/video/sunxi/bootGUI/video_misc_hal.h
+index 98a5383..b093dd1 100644
+--- a/drivers/video/sunxi/bootGUI/video_misc_hal.h
++++ b/drivers/video/sunxi/bootGUI/video_misc_hal.h
+@@ -22,5 +22,6 @@ int hal_save_disp_device_config_to_kernel(int disp, void *from);
+ int hal_fat_fsload(char *part_name, char *file_name,
+ 	char *load_addr, unsigned long length);
+ int hal_reserve_logo_mem(uint64_t addr, uint64_t size);
++void hal_clear_boot_fb(const char *name);
+ 
+ #endif /* #ifndef __VIDEO_MISC_HAL_H__ */

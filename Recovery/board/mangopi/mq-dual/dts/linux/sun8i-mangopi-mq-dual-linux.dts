@@ -1133,8 +1133,8 @@ chn_cfg_mode     : Hardware DE channel allocation config. 0:single display with 
 	degree0					 = <0>;
 	fb0_format               = <10>;
 	fb0_buffer_num           = <2>;	
-	//fb0_width                = <0>;
-	//fb0_height               = <0>;
+	fb0_width                = <1080>;
+	fb0_height               = <1240>;
 	fb1_format               = <9>;
 	fb1_width                = <0>;
 	fb1_height               = <0>;

@@ -270,8 +270,8 @@
 	degree0					 = <0>;
 	fb0_format               = <10>;
 	fb0_buffer_num           = <2>;	
-	//fb0_width                = <0>;
-	//fb0_height               = <0>;
+	fb0_width                = <1080>;
+	fb0_height               = <1240>;
 	fb1_format               = <10>;
 	fb1_width                = <0>;
 	fb1_height               = <0>;
@@ -291,6 +291,7 @@
 &lcd0 {
 	lcd_used            = <1>;					// 启用lcd		
 
+	lcd_model_name      = "g1392";
 	lcd_driver_name     = "g1392";		// 使用 default_lcd 驱动
 	lcd_backlight       = <50>;
 	lcd_if              = <4>;					// 0:rgb 4:dsi

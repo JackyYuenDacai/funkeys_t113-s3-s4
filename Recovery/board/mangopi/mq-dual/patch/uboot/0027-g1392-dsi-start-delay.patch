@@ -1,0 +1,29 @@
+Subject: [PATCH] disp2: Match Linux G1392 video start across warm takeover
+
+The Linux video-mode setup uses VT - VFP + start_delay. Program the
+same value in U-Boot, since sw_enable inherits the DSI registers.
+lcd_vbp includes the sync width in this BSP.
+
+diff --git a/drivers/video/sunxi/disp2/disp/de/lowlevel_v2x/de_dsi.c b/drivers/video/sunxi/disp2/disp/de/lowlevel_v2x/de_dsi.c
+index 3bb405d58101..cca25259f850 100644
+--- a/drivers/video/sunxi/disp2/disp/de/lowlevel_v2x/de_dsi.c
++++ b/drivers/video/sunxi/disp2/disp/de/lowlevel_v2x/de_dsi.c
+@@ -14,6 +14,7 @@
+  * GNU General Public License for more details.
+  *
+  */
++#include <linux/string.h>
+ #include "de_feat.h"
+ #include "de_dsi_type.h"
+ #include "de_dsi.h"
+@@ -931,6 +932,10 @@
+ 		 */
+ 		start_delay = 1;
+ 		dsi_start_delay = start_delay;
++		/* Match Linux disp2: video start is relative to the front porch. */
++		if (panel->lcd_dsi_if == LCD_DSI_IF_VIDEO_MODE &&
++		    !strcmp(panel->lcd_model_name, "g1392"))
++			dsi_start_delay += panel->lcd_y + panel->lcd_vbp;
+ 		if (dsi_start_delay > panel->lcd_vt)
+ 			dsi_start_delay -= panel->lcd_vt;
+ 		if (dsi_start_delay == 0)
