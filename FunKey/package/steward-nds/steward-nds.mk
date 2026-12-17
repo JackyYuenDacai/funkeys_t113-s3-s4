@@ -1,47 +1,35 @@
-################################################################################
-# steward-nds (FunKey S version) package makefile
-################################################################################
-
-STEWARD_NDS_VERSION = v1-funkey
-STEWARD_NDS_SITE_METHOD = local
-STEWARD_NDS_SITE = /home/jackyyuen/Codes/steward-nds
-STEWARD_NDS_LICENSE = LGPL-2.1
-STEWARD_NDS_LICENSE_FILES = LICENSE
-
-STEWARD_NDS_DEPENDENCIES = sdl sdl_image sdl_ttf host-squashfs libpng zlib alsa-lib
-
-# Define package directory for OPK creation
-STEWARD_NDS_PKGDIR = $(dir $(lastword $(MAKEFILE_LIST)))
-
-# Use host SDL config (available during build)
-STEWARD_NDS_SDL_CFLAGS += $(shell $(HOST_DIR)/usr/bin/sdl-config --cflags)
-STEWARD_NDS_SDL_LIBS   += $(shell $(HOST_DIR)/usr/bin/sdl-config --libs)
-
-STEWARD_NDS_CFLAGS += $(STEWARD_NDS_SDL_CFLAGS)
-STEWARD_NDS_CFLAGS += -DFUNKEY_S -Ofast -DNDEBUG
-STEWARD_NDS_CFLAGS += -Wall -fdata-sections -ffunction-sections -flto
-STEWARD_NDS_CFLAGS += -I./ -I./libretro-common/include/
-
-STEWARD_NDS_LIBS += $(STEWARD_NDS_SDL_LIBS)
-STEWARD_NDS_LIBS += -lSDL -lSDL_image -lSDL_ttf -lasound -lpng -lz -lm -ldl -Wl,--gc-sections -flto
+# JackyYuenDacai/nds t113-s4. The binary core needs glibc, unlike the
+# system toolchain. Keep its entire runtime private to this application.
+STEWARD_NDS_VERSION = ac75f87585bc28b6a725842b233d230292e62a79
+STEWARD_NDS_SITE_METHOD = git
+STEWARD_NDS_SITE = https://github.com/JackyYuenDacai/nds.git
+STEWARD_NDS_LICENSE = LGPL-2.1, Proprietary (DraStic)
+STEWARD_NDS_LICENSE_FILES = LICENSE drastic/readme.txt
+STEWARD_NDS_REDISTRIBUTE = NO
+STEWARD_NDS_CROSS ?= arm-linux-gnueabihf-
+STEWARD_NDS_POOL = https://ports.ubuntu.com/ubuntu-ports/pool/main
+STEWARD_NDS_EXTRA_DOWNLOADS = \
+	$(STEWARD_NDS_POOL)/a/alsa-lib/libasound2_1.2.6.1-1ubuntu1_armhf.deb \
+	$(STEWARD_NDS_POOL)/b/brotli/libbrotli1_1.0.9-2build6_armhf.deb \
+	$(STEWARD_NDS_POOL)/f/freetype/libfreetype6_2.11.1+dfsg-1build1_armhf.deb \
+	$(STEWARD_NDS_POOL)/j/json-c/libjson-c-dev_0.15-2build4_armhf.deb
 
 define STEWARD_NDS_BUILD_CMDS
-    $(MAKE) 
+	$(INSTALL) -m 0644 $(BR2_EXTERNAL_FUNKEY_PATH)/package/workbench/src/gamepad.h $(@D)/t113/gamepad.h
+	set -e; for f in $(notdir $(STEWARD_NDS_EXTRA_DOWNLOADS)); do \
+		dpkg-deb -x "$(STEWARD_NDS_DL_DIR)/$$f" "$(@D)/armhf"; \
+	done
+	cd $(@D) && CROSS="$(STEWARD_NDS_CROSS)" JSON_INCLUDE="$(@D)/armhf/usr/include" \
+		$(MAKE) -f Makefile.t113 test all
 endef
-
- 
 
 define STEWARD_NDS_INSTALL_TARGET_CMDS
-    $(INSTALL) -d -m 0755 $(TARGET_DIR)/usr/games
-    $(INSTALL) -m 0755 $(@D)/picoarch $(TARGET_DIR)/usr/games/
+	cd $(@D) && CROSS="$(STEWARD_NDS_CROSS)" \
+		$(SHELL) $(STEWARD_NDS_PKGDIR)/install.sh $(TARGET_DIR)/usr/games
+	$(INSTALL) -m 0755 $(STEWARD_NDS_PKGDIR)/launch.sh $(TARGET_DIR)/usr/games/drastic/launch.sh
+	if [ ! -e $(TARGET_DIR)/lib/ld-linux-armhf.so.3 ] && [ ! -L $(TARGET_DIR)/lib/ld-linux-armhf.so.3 ]; then \
+		ln -s ../usr/games/drastic/hack/lib/ld-linux-armhf.so.3 $(TARGET_DIR)/lib/ld-linux-armhf.so.3; \
+	fi
 endef
-
-define STEWARD_NDS_CREATE_OPK
-    $(INSTALL) -d -m 0755 $(TARGET_DIR)/usr/local/share/OPKs/Libretro
-    $(HOST_DIR)/usr/bin/mksquashfs $(STEWARD_NDS_PKGDIR)/opk \
-        $(TARGET_DIR)/usr/local/share/OPKs/Libretro/steward-nds.opk \
-        -all-root -noappend -no-exports -no-xattrs
-endef
-STEWARD_NDS_POST_INSTALL_TARGET_HOOKS += STEWARD_NDS_CREATE_OPK
 
 $(eval $(generic-package))

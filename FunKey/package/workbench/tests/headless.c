@@ -1,3 +1,4 @@
+#include "preferences.h"
 #include "wb.h"
 #include "games.h"
 #include "lvgl.h"
@@ -144,6 +145,22 @@ int main(void)
     press(WB_B); press(WB_DOWN); press(WB_RIGHT); press(WB_A);
     press(WB_DOWN); press(WB_A);
     assert(games && !wb_done());
+    wb_system_menu();
+    press(WB_B); /* Resume the same Settings row */
+    wb_tap(150, 303+5*86);
+    press(WB_A);
+    assert(!preferences.enabled);
+    press(WB_A); press(WB_DOWN); press(WB_RIGHT);
+    assert(preferences.enabled && preferences.binding[SWIPE_UP] == LOUDER);
+    press(WB_B); press(WB_DOWN); press(WB_A);
+    press(WB_LEFT);
+    assert(preferences.move == SILENT);
+    wb_tap(150, 303+86);
+    assert(preferences.open == SILENT);
+    press(WB_DOWN); press(WB_LEFT);
+    assert(preferences.level == 2);
+    press(WB_DOWN); press(WB_A); press(WB_DOWN); press(WB_A);
+    press(WB_B);
     press(WB_B); press(WB_LEFT); press(WB_A);
     assert(!wb_done());
     press(WB_DOWN); press(WB_A); /* Empty recently played */
@@ -151,6 +168,44 @@ int main(void)
     press(WB_UP);
     press(WB_UP); press(WB_A); /* Classic launcher */
     assert(wb_done());
+    wb_shutdown();
+    wb_init();
+    wb_game_menu(true, false);
+    press(WB_UP); /* last item delegates to the native menu */
+    press(WB_A);
+    assert(wb_done() && wb_native_requested());
+    wb_shutdown();
+    wb_init();
+    wb_game_menu(false, false);
+    wb_tap(200, 303+5*86); /* no legacy shortcut on DraStic */
+    assert(!wb_done() && !wb_native_requested());
+    wb_system_menu();
+    assert(wb_done() && !wb_native_requested());
+    wb_shutdown();
+    wb_init();
+    wb_game_menu(true, true);
+    press(WB_UP); press(WB_A); /* Return to startup */
+    press(WB_A); /* defaults to Cancel */
+    assert(!wb_done() && !wb_return_requested());
+    press(WB_A); press(WB_B);
+    press(WB_UP); press(WB_A); /* Emulator menu still available */
+    assert(wb_done() && wb_native_requested() && !wb_return_requested());
+    wb_shutdown();
+    for (int legacy = 0; legacy <= 1; ++legacy) {
+        wb_init();
+        wb_game_menu(legacy, true);
+        wb_tap(200, 303+(5+legacy)*86);
+        wb_tap(200, 303+(5+legacy)*86); /* repeating tap cannot exit */
+        assert(!wb_done() && !wb_return_requested());
+        wb_tap(200, 303+86);
+        assert(wb_done() && wb_return_requested() && !wb_native_requested());
+        wb_shutdown();
+    }
+    wb_init();
+    wb_game_menu(true, true);
+    press(WB_UP); press(WB_A);
+    wb_system_menu();
+    assert(wb_done() && !wb_return_requested());
     wb_shutdown();
     lv_mem_monitor_t mem;
     lv_mem_monitor(&mem);

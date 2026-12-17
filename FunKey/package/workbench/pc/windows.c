@@ -232,7 +232,7 @@ static HWND create_window(HINSTANCE instance)
     RECT panel = fit(preferred < available ? preferred : available, max_h - extra_h - 24);
     int w = panel.right - panel.left + extra_w, h = panel.bottom - panel.top + extra_h;
     return CreateWindowExW(0, wc.lpszClassName,
-        L"FunKey Workbench   |   PC demo   |   Arrows   Enter   Esc   Space",
+        L"T113Boy   |   PC demo   |   Arrows   Enter   Esc   Space",
         style, work.left + (max_w - w) / 2, work.top + (max_h - h) / 2,
         w, h, NULL, NULL, instance, NULL);
 }
@@ -246,7 +246,7 @@ int WINAPI WinMain(HINSTANCE instance, HINSTANCE previous, LPSTR args, int show)
     if (!pc_prepare()) {
         if (!self_test)
             MessageBoxW(NULL, L"Cannot access the mock-sd folder. Place the simulator in a "
-                        L"writable folder and try again.", L"FunKey Workbench", MB_OK | MB_ICONERROR);
+                        L"writable folder and try again.", L"T113Boy", MB_OK | MB_ICONERROR);
         return EXIT_FAILURE;
     }
     if (self_test) {

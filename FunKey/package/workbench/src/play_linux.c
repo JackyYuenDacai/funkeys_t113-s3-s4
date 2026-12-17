@@ -4,6 +4,7 @@
 #define _GNU_SOURCE
 #endif
 #include "games.h"
+#include "overlay.h"
 
 #include <errno.h>
 #include <fcntl.h>
@@ -171,12 +172,19 @@ int wb_play(const struct wb_emulator *emu, const char *rom, char *error, size_t 
     }
     char pid[24];
     snprintf(pid, sizeof(pid), "%ld", (long)child);
+    /* Scope a confirmed return to this launch, even after PID reuse. */
+    char request[128];
+    snprintf(request, sizeof(request), WB_RETURN_PATH, (int)child);
+    unlink(request);
     helper(PID_TOOL, "record", pid);
     rc = wait_child(child, &status);
+    bool home = unlink(request) == 0;
     helper(PID_TOOL, "erase", NULL);
     helper("/usr/local/sbin/termfix_all", NULL, NULL);
     helper("/usr/local/sbin/keymap", "default", NULL);
     if (rc) return failure(error, size, -rc, "Wait for emulator");
+    if (home && (WIFEXITED(status) || (WIFSIGNALED(status) && WTERMSIG(status) == SIGTERM)))
+        return WB_PLAY_HOME;
     if (!WIFEXITED(status) || WEXITSTATUS(status) != 0) {
         if (error && size)
             snprintf(error, size, WIFEXITED(status) ? "Emulator exit %d" : "Emulator signal %d",

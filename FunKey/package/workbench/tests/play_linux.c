@@ -62,6 +62,7 @@ static int test_exec(const char *exe, char *const argv[])
 #define access test_access
 #define chdir(path) chdir(root)
 #define execv test_exec
+#define WB_RETURN_PATH "/tmp/wb-test-home-%d"
 #include "../src/play_linux.c"
 
 int main(int argc, char **argv)
@@ -70,6 +71,13 @@ int main(int argc, char **argv)
         assert(strstr(argv[argc - 1], "/nested/" LEAF));
         if (!strcmp(argv[0], "/usr/games/pcsx")) {
             assert(argc == 4 && !strcmp(argv[1], "-frameskip") && !strcmp(argv[2], "-cdfile"));
+            if (getenv("WB_TEST_RETURN")) {
+                char request[128];
+                snprintf(request, sizeof(request), WB_RETURN_PATH, (int)getpid());
+                int fd = open(request, O_WRONLY|O_CREAT|O_EXCL, 0600);
+                assert(fd >= 0 && !close(fd));
+                if (getenv("WB_TEST_SIGNAL")) raise(SIGTERM);
+            }
             return 0;
         }
         assert(argc == 3 && !strcmp(argv[0], "/usr/games/picoarch"));
@@ -88,6 +96,12 @@ int main(int argc, char **argv)
     assert(wb_play(&supplied, path, error, sizeof(error)) == -EBUSY);
     pending = false;
     assert(wb_play(&supplied, path, error, sizeof(error)) == 0 && !*error);
+    assert(!setenv("WB_TEST_RETURN", "1", 1));
+    assert(wb_play(&supplied, path, error, sizeof(error)) == WB_PLAY_HOME && !*error);
+    assert(!setenv("WB_TEST_SIGNAL", "1", 1));
+    assert(wb_play(&supplied, path, error, sizeof(error)) == WB_PLAY_HOME && !*error);
+    unsetenv("WB_TEST_RETURN");
+    unsetenv("WB_TEST_SIGNAL");
     supplied.id = "lr";
     assert(wb_play(&supplied, path, error, sizeof(error)) == -EIO && strstr(error, "17"));
     supplied.id = "unknown";

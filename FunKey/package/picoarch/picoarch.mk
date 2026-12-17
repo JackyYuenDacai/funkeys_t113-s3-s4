@@ -24,6 +24,8 @@ PICOARCH_LIBS += $(PICOARCH_SDL_LIBS)
 PICOARCH_LIBS += -lc -ldl -lgcc -lm -lSDL -lasound -lpng -lz -Wl,--gc-sections -flto -lSDL_image -lSDL_ttf
 
 define PICOARCH_BUILD_CMDS
+	$(INSTALL) -m 0644 $(BR2_EXTERNAL_FUNKEY_PATH)/package/workbench/src/gamepad.h $(@D)/gamepad.h
+	$(INSTALL) -m 0644 $(PICOARCH_PKGDIR)/t113_pad.h $(@D)/t113_pad.h
 	(cd $(@D); \
 	make picoarch platform=funkey-s \
 	CROSS_COMPILE=$(TARGET_CROSS) \

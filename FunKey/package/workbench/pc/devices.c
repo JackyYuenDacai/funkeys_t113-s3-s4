@@ -247,7 +247,7 @@ int wb_inspect(enum page page, char lines[][WB_COLS], int cap)
         "Stride 2160 B  offset 0,0", "DISP2: copied boot_fb0", NULL
     };
     static const char *const system[] = {
-        "FunKey Workbench PC simulator", "Demo target   T113 Cortex-A7",
+        "T113Boy PC simulator", "Demo target   T113 Cortex-A7",
         "Display       1080x1240 RGB565", "CAN and UART  Simulated",
         "Log storage   Session only", NULL
     };

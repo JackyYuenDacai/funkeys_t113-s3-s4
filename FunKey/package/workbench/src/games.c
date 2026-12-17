@@ -210,21 +210,24 @@ static void remember(int index)
 bool games_pending(void) { return g.pending; }
 bool games_keyboard(void) { return g.page == SEARCH; }
 
-void games_run(void)
+bool games_run(void)
 {
-    if (!g.pending) return;
+    if (!g.pending) return false;
     g.pending = false;
     char path[ROM_PATH_MAX + 256];
     SET(path, "%s%s/%s", ROOT, system_info()->dir, g.rom);
-    if (wb_play(&g.emus[g.emu], path, g.message, sizeof(g.message))) return;
+    int result = wb_play(&g.emus[g.emu], path, g.message, sizeof(g.message));
+    if (result < 0) return false;
     int rc = shelf_recent(system_info()->id, g.rom, g.emus[g.emu].id);
     if (rc) SET(g.message, "Could not update recent games");
     if (g.source == RECENT) g.pos[RECENT] = 0;
+    if (result == WB_PLAY_HOME) return true;
 #ifdef WB_PC
     show(RESULT);
 #else
     show(g.source);
 #endif
+    return false;
 }
 
 static enum game_action back(void)

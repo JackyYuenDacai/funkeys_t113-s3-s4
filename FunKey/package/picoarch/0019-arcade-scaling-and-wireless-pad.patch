@@ -1,0 +1,267 @@
+--- a/main.c
++++ b/main.c
+@@ -233,6 +233,10 @@
+ 	scale_size = SCALE_SIZE_SCALED;
+ 	scale_filter = SCALE_FILTER_SMOOTH;
+ 
++	/* Keep arcade pixel art sharp. Saved per-core/game settings load next. */
++	if (!strcmp(core_name, "fbalpha2012") || !strcmp(core_name, "mame2003_plus"))
++		scale_filter = SCALE_FILTER_NEAREST;
++
+ 	/* Sets better defaults for small screen */
+ 	if (SCREEN_WIDTH == 240) {
+ 		if (strstr(core_name, "gambatte") ||
+@@ -319,7 +323,7 @@
+ 	length = ftell(config_file);
+ 	fseek(config_file, 0, SEEK_SET);
+ 
+-	*config_ptr = calloc(1, length);
++	*config_ptr = calloc(1, length + 1);
+ 
+ 	fread(*config_ptr, 1, length, config_file);
+ 	fclose(config_file);
+@@ -400,13 +404,11 @@
+ 	eaction = EACTION_NONE;
+ 
+ 	if (prev_action != EACTION_NONE && prev_action == action) return;
+-	printf("DEBUG: perform_emu_action triggered! action=%d\n", action);
+ 	switch (action)
+ 	{
+ 	case EACTION_NONE:
+ 		break;
+ 	case EACTION_MENU:
+-		printf("DEBUG: EACTION_MENU triggered!\n");
+ 		showload();
+ 		toggle_fast_forward(1); /* Force FF off */
+ 		sram_write();
+@@ -604,6 +606,24 @@
+ 	static unsigned last_cpu_ticks = 0;
+ 	unsigned int ticks = 0;
+ 
++	static int stats = -1;
++	static unsigned start, frames, last_render;
++	if (stats < 0) stats = getenv("PICOARCH_STATS") != NULL;
++	if (stats && !show_fps) {
++		unsigned now = plat_get_ticks_ms();
++		if (!frames) {
++			start = now;
++			last_render = renders;
++		} else if (now - start >= 3000) {
++			fprintf(stderr, "STATS %u ms %u frames %u video callbacks filter %d\n",
++				now - start, frames, renders - last_render, scale_filter);
++			start = now;
++			frames = 0;
++			last_render = renders;
++		}
++		frames++;
++	}
++
+ 	if (show_hud && (show_fps || show_cpu)) {
+ 		ticks = plat_get_ticks_ms();
+ 		if (ticks > nextsec) {
+--- a/libpicofe/in_sdl.c
++++ b/libpicofe/in_sdl.c
+@@ -13,6 +13,7 @@
+ #include <SDL.h>
+ #include "input.h"
+ #include "in_sdl.h"
++#include "t113_pad.h"
+ 
+ #define IN_SDL_PREFIX "sdl:"
+ /* should be machine word for best performace */
+@@ -208,6 +209,8 @@
+ 
+ 	joycount = SDL_NumJoysticks();
+ 	for (i = 0; i < joycount; i++) {
++		if (wireless_pad(SDL_JoystickName(i)))
++			continue; /* Read via evdev even when connected after startup. */
+ 		joy = SDL_JoystickOpen(i);
+ 		if (joy == NULL)
+ 			continue;
+@@ -494,7 +497,7 @@
+ 				emu |= get_keystate(state->emu_keys, kc);
+ 				update_keystate(state->keystate, kc, 0);
+ 			}
+-			kc = event->jaxis.axis ? SDLK_UP : SDLK_LEFT;
++			kc = event->jaxis.axis ? SDLK_u : SDLK_l;
+ 			state->axis_keydown[event->jaxis.axis] = kc;
+ 			down = 1;
+ 			ret = 1;
+@@ -505,7 +508,7 @@
+ 				emu |= get_keystate(state->emu_keys, kc);
+ 				update_keystate(state->keystate, kc, 0);
+ 			}
+-			kc = event->jaxis.axis ? SDLK_DOWN : SDLK_RIGHT;
++			kc = event->jaxis.axis ? SDLK_d : SDLK_r;
+ 			state->axis_keydown[event->jaxis.axis] = kc;
+ 			down = 1;
+ 			ret = 1;
+@@ -706,6 +709,14 @@
+ 
+ 	collect_events(state, NULL, NULL);
+ 
++	if (!state->joy) {
++		unsigned held = read_pad(0);
++		for (i = 0; i < PAD_COUNT; i++)
++			if (held & (1u << i))
++				for (b = 0; b < IN_BINDTYPE_COUNT; b++)
++					result[b] |= binds[IN_BIND_OFFS(pad_keys[i], b)];
++	}
++
+ 	for (i = 0; i < SDLK_LAST / KEYBITS_WORD_BITS + 1; i++) {
+ 		mask = state->keystate[i];
+ 		if (mask == 0)
+@@ -728,6 +739,7 @@
+ 	struct in_sdl_state *state = drv_data;
+ 	int ret_kc = -1, ret_down = 0;
+ 
++	if (!state->joy) t113_pad_menu();
+ 	collect_events(state, &ret_kc, &ret_down);
+ 
+ 	if (is_down != NULL)
+--- a/funkey/fk_menu.c
++++ b/funkey/fk_menu.c
+@@ -29,6 +29,7 @@
+  */
+ 
+  #include "fk_menu.h"
++ extern void t113_pad_menu(void);
+  #include "main.h"
+  #include "core.h"
+  #include "scale.h"
+@@ -1008,6 +1009,7 @@
+ 	 {
+ 		 /// -------- Handle Keyboard Events ---------
+ 		 if(!scroll){
++			 t113_pad_menu();
+ 			 while (SDL_PollEvent(&event))
+ 				 switch(event.type)
+ 				 {
+@@ -1401,7 +1403,13 @@
+  
+ 							 SDL_Event sdlevent;
+ 							 do {
+-								 SDL_WaitEvent(&sdlevent);
++								 t113_pad_menu();
++								 if (!SDL_PollEvent(&sdlevent)) {
++									 SDL_Delay(5);
++									 sdlevent.type = SDL_NOEVENT;
++								 }
++								 if (sdlevent.type == SDL_QUIT)
++									 return MENU_RETURN_EXIT;
+ 							 } while (sdlevent.type != SDL_KEYUP || sdlevent.key.keysym.sym != event.key.keysym.sym);
+  
+ 							 stop_menu_loop = 1;
+@@ -1634,6 +1642,7 @@
+ 	 while (!stop_menu_loop)
+ 	 {
+ 		 /* Handle keyboard events */
++		 t113_pad_menu();
+ 		 while (SDL_PollEvent(&event))
+ 		 switch(event.type)
+ 		 {
+--- a/plat_funkey.c
++++ b/plat_funkey.c
+@@ -26,6 +26,8 @@
+ 	/* joystick button mappings - T113BOY PMHID Joystick */
+ 	{ SDLK_WORLD_1, IN_BINDTYPE_PLAYER12, RETRO_DEVICE_ID_JOYPAD_A },   /* button 1 = A */
+ 	{ SDLK_WORLD_0, IN_BINDTYPE_PLAYER12, RETRO_DEVICE_ID_JOYPAD_B },   /* button 0 = B (if exists) */
++	{ SDLK_WORLD_2, IN_BINDTYPE_PLAYER12, RETRO_DEVICE_ID_JOYPAD_X },
++	{ SDLK_WORLD_3, IN_BINDTYPE_PLAYER12, RETRO_DEVICE_ID_JOYPAD_Y },
+ 	{ SDLK_WORLD_8, IN_BINDTYPE_PLAYER12, RETRO_DEVICE_ID_JOYPAD_SELECT }, /* button 8 = SELECT */
+ 	{ SDLK_WORLD_9, IN_BINDTYPE_PLAYER12, RETRO_DEVICE_ID_JOYPAD_START },  /* button 9 = START */
+ 	{ SDLK_WORLD_4, IN_BINDTYPE_PLAYER12, RETRO_DEVICE_ID_JOYPAD_L },    /* button 4 = L1 */
+@@ -101,6 +103,8 @@
+ 	/* joystick button names - T113BOY PMHID */
+ 	[SDLK_WORLD_0]   = "BTN0",
+ 	[SDLK_WORLD_1]   = "A",
++	[SDLK_WORLD_2]   = "BTN2",
++	[SDLK_WORLD_3]   = "BTN3",
+ 	[SDLK_WORLD_4]   = "L1",
+ 	[SDLK_WORLD_5]   = "R1",
+ 	[SDLK_WORLD_6]   = "L2",
+--- a/scale.c
++++ b/scale.c
+@@ -112,53 +112,35 @@
+ }
+ 
+ static void scale_nearest(unsigned w, unsigned h, size_t pitch, const void *src, void *dst) {
+-	int dy = -dst_h;
+-	unsigned lines = h;
+-	bool copy = false;
+-	size_t cpy_w = dst_w * SCREEN_BPP;
+-
+-	dst += dst_offs;
+-
+-	while (lines) {
+-		int dx = -dst_w;
+-		const uint16_t *psrc16 = src;
+-		uint16_t *pdst16 = dst;
+-
+-		if (copy) {
+-			copy = false;
+-			memcpy(dst, dst - SCREEN_PITCH, cpy_w);
+-			dst += SCREEN_PITCH;
+-			dy += h;
+-		} else if (dy < 0) {
+-			int col = w;
+-			while(col--) {
+-				while (dx < 0) {
+-					*pdst16++ = *psrc16;
+-					dx += w;
+-				}
+-
+-				dx -= dst_w;
+-				psrc16++;
+-			}
+-
+-			dst += SCREEN_PITCH;
+-			dy += h;
+-		}
+-
+-		if (dy >= 0) {
+-			dy -= dst_h;
+-			src += pitch;
+-			lines--;
+-		} else {
+-			copy = true;
+-		}
+-	}
+-
+-	// --- Fix: ensure last destination line (truncated) is not visible ---
+-	{
+-		uint8_t *base = (uint8_t *)dst - SCREEN_PITCH; // go back one line
+-		uint8_t *last = base + SCREEN_PITCH;           // point to final line
+-		memset(last, 0, SCREEN_PITCH);
++	/* Expand each source row once in cached RAM. Reading a previous row
++	 * back from the display buffer is expensive on the T113. */
++	static unsigned xmap[SCREEN_WIDTH], last_w, last_dst_w;
++	uint16_t row[SCREEN_WIDTH];
++	unsigned width = dst_w > SCREEN_WIDTH ? SCREEN_WIDTH : dst_w;
++	unsigned last_y = h;
++
++	if (!width || !dst_h || !w || !h ||
++	    dst_offs % SCREEN_PITCH + width * SCREEN_BPP > SCREEN_PITCH ||
++	    dst_offs / SCREEN_PITCH >= SCREEN_HEIGHT ||
++	    dst_h > SCREEN_HEIGHT - dst_offs / SCREEN_PITCH)
++		return;
++
++	if (last_w != w || last_dst_w != dst_w) {
++		for (unsigned x = 0; x < width; x++)
++			xmap[x] = (uint64_t)x * w / dst_w;
++		last_w = w;
++		last_dst_w = dst_w;
++	}
++	uint8_t *out = (uint8_t *)dst + dst_offs;
++	for (unsigned y = 0; y < dst_h; y++) {
++		unsigned sy = (uint64_t)y * h / dst_h;
++		if (sy != last_y) {
++			const uint16_t *in = (const uint16_t *)((const uint8_t *)src + sy * pitch);
++			for (unsigned x = 0; x < width; x++)
++				row[x] = in[xmap[x]];
++			last_y = sy;
++		}
++		memcpy(out + y * SCREEN_PITCH, row, width * SCREEN_BPP);
+ 	}
+ }
+ 

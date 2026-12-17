@@ -1,6 +1,7 @@
 config BR2_PACKAGE_WORKBENCH
-	bool "FunKey Workbench"
-	depends on BR2_USE_MMU
+	bool "T113Boy startup menu"
+	depends on BR2_USE_MMU && BR2_TOOLCHAIN_HAS_THREADS
+	select BR2_PACKAGE_ALSA_LIB
 	help
 	  Native controller-operated LVGL 8 launcher for the 1080x1240
 	  G1392 display with SocketCAN, serial and board inspection tools.

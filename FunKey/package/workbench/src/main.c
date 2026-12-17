@@ -13,12 +13,18 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/ioctl.h>
+#include <sys/inotify.h>
+#include <sys/stat.h>
 #include <sys/mman.h>
 #include <time.h>
 #include <unistd.h>
 
 #include "lvgl.h"
 #include "wb.h"
+#include "system_menu.h"
+#include "overlay.h"
+#include "gamepad.h"
+#include <sys/wait.h>
 
 #if LV_COLOR_DEPTH != 16 || LV_COLOR_16_SWAP || LV_TICK_CUSTOM
 #error Workbench requires native RGB565 and the LVGL software tick
@@ -256,20 +262,29 @@ static void touch_event(const struct input_event *e)
     }
 }
 
-static int open_inputs(struct pollfd *inputs)
+static struct gamepad pads[MAX_INPUTS];
+static bool is_pad[MAX_INPUTS];
+
+static int scan_inputs(struct pollfd *inputs, int n)
 {
     DIR *dir = opendir("/dev/input");
     if (!dir)
-        return 0;
-    int n = 0;
+        return n;
     struct dirent *entry;
     while (n < MAX_INPUTS && (entry = readdir(dir)) != NULL) {
         if (strncmp(entry->d_name, "event", 5))
             continue;
+        struct stat st, current;
+        if (fstatat(dirfd(dir), entry->d_name, &st, 0) || !S_ISCHR(st.st_mode)) continue;
+        int i = 0;
+        while (i < n && (fstat(inputs[i].fd, &current) || current.st_rdev != st.st_rdev)) i++;
+        if (i < n) continue;
         int fd = openat(dirfd(dir), entry->d_name, O_RDONLY | O_NONBLOCK | O_CLOEXEC);
         if (fd < 0)
             continue;
-        if (touchscreen(fd) || controller(fd))
+        bool accepted = touchscreen(fd) || controller(fd);
+        is_pad[n] = fd != touch_fd && fd != pmhid_fd && pad_probe(fd, &pads[n]);
+        if (accepted || is_pad[n])
             inputs[n++] = (struct pollfd){.fd = fd, .events = POLLIN};
         else {
             if (fd == pmhid_fd) pmhid_fd = -1;
@@ -317,7 +332,19 @@ static void dispatch(const struct input_event *e, bool pmhid)
     }
 }
 
-static bool read_input(struct pollfd *p)
+static void dispatch_pad(struct gamepad *pad, const struct input_event *e)
+{
+    unsigned before = pad_held(pad);
+    pad_event(pad, e);
+    unsigned down = pad_held(pad) & ~before;
+    static const enum key keys[] = {WB_UP, WB_DOWN, WB_LEFT, WB_RIGHT, WB_A, WB_B};
+    for (int i = PAD_UP; i <= PAD_B; i++)
+        if (down & (1u << i)) wb_key(keys[i]);
+    if (down & (1u << PAD_START)) wb_key(WB_START);
+    if (down & (1u << PAD_MENU)) wb_system_menu();
+}
+
+static bool read_input(struct pollfd *p, int slot)
 {
     if (p->revents & (POLLERR | POLLHUP | POLLNVAL)) return false;
     if (!(p->revents & POLLIN)) return true;
@@ -328,19 +355,33 @@ static bool read_input(struct pollfd *p)
     size_t count = (size_t)bytes / sizeof(events[0]);
     for (size_t i = 0; i < count && !interrupted && !wb_done() && !wb_play_pending(); ++i) {
         if (p->fd == touch_fd) touch_event(&events[i]);
+        else if (is_pad[slot]) dispatch_pad(&pads[slot], &events[i]);
         else dispatch(&events[i], p->fd == pmhid_fd);
     }
     return true;
 }
 
-static int run(struct pollfd *inputs, int count)
+static int run(struct pollfd *inputs, int *count)
 {
     uint32_t last = 0;
-    int remaining = count;
+    int watch = inotify_init1(IN_NONBLOCK | IN_CLOEXEC);
+    if (watch >= 0 && inotify_add_watch(watch, "/dev/input", IN_CREATE | IN_MOVED_TO | IN_ATTRIB) < 0) {
+        close(watch);
+        watch = -1;
+    }
+    /* Catch connections between initial discovery and installing the watch. */
+    *count = scan_inputs(inputs, *count);
+    int menu = socket(AF_UNIX, SOCK_DGRAM|SOCK_NONBLOCK|SOCK_CLOEXEC, 0);
+    if (menu >= 0 && bind(menu, (struct sockaddr *)&menu_addr, sizeof(menu_addr))) {
+        close(menu);
+        menu = -1;
+    }
     while (!interrupted && !wb_done() && !wb_play_pending()) {
+        char command;
+        if (menu >= 0 && recv(menu, &command, 1, 0) == 1 && command == 'M')
+            wb_system_menu();
         struct timespec ts;
-        if (clock_gettime(CLOCK_MONOTONIC, &ts) < 0)
-            return EXIT_FAILURE;
+        if (clock_gettime(CLOCK_MONOTONIC, &ts) < 0) goto fail;
         uint32_t now = (uint32_t)ts.tv_sec * 1000u + (uint32_t)ts.tv_nsec / 1000000u;
         if (last) lv_tick_inc(now - last);
         last = now;
@@ -348,19 +389,41 @@ static int run(struct pollfd *inputs, int count)
         uint32_t delay = lv_timer_handler();
         /* Bound the idle wait for nonblocking serial and CAN reads. */
         int wait = delay > 20 ? 20 : (delay ? (int)delay : 1);
-        if (poll(inputs, count, wait) < 0) {
+        inputs[*count] = (struct pollfd){.fd = watch, .events = POLLIN};
+        if (poll(inputs, *count + 1, wait) < 0) {
             if (errno == EINTR) continue;
-            return EXIT_FAILURE;
+            goto fail;
         }
-        for (int i = 0; i < count && !interrupted && !wb_done() && !wb_play_pending(); ++i) {
-            if (inputs[i].fd >= 0 && !read_input(&inputs[i])) {
+        bool rescan = inputs[*count].revents & POLLIN;
+        if (rescan) {
+            char events[4096];
+            while (read(watch, events, sizeof(events)) > 0) {}
+        }
+        for (int i = *count - 1; i >= 0 && !interrupted && !wb_done() && !wb_play_pending(); --i) {
+            if (!read_input(&inputs[i], i)) {
+                if (inputs[i].fd == pmhid_fd) pmhid_fd = -1;
+                if (inputs[i].fd == touch_fd) {
+                    touch_fd = -1;
+                    memset(&touch, 0, sizeof(touch));
+                }
                 close(inputs[i].fd);
-                inputs[i].fd = -1;
-                if (--remaining == 0) return EXIT_FAILURE;
+                int tail = --*count;
+                inputs[i] = inputs[tail];
+                pads[i] = pads[tail];
+                is_pad[i] = is_pad[tail];
+                rescan = true;
             }
         }
+        if (rescan) *count = scan_inputs(inputs, *count);
+        if (!*count) goto fail;
     }
+    if (watch >= 0) close(watch);
+    if (menu >= 0) close(menu);
     return interrupted ? EXIT_FAILURE : EXIT_SUCCESS;
+fail:
+    if (watch >= 0) close(watch);
+    if (menu >= 0) close(menu);
+    return EXIT_FAILURE;
 }
 
 static void release_inputs(struct pollfd *inputs, int count)
@@ -371,10 +434,65 @@ static void release_inputs(struct pollfd *inputs, int count)
     memset(&touch, 0, sizeof(touch));
 }
 
+/* Guard the in-game menu with a separate parent. If the UI fails, restore
+ * the visible page and resume the original game, even on a UI crash. */
+static int game_overlay(struct pollfd *inputs, int count)
+{
+    bool legacy;
+    int game = overlay_target(&legacy);
+    if (game <= 1 || overlay_pause(game)) return EXIT_FAILURE;
+    int fd = open_fb(), result = EXIT_FAILURE;
+    size_t row = PANEL_W * sizeof(lv_color_t);
+    uint8_t *saved = fd < 0 ? NULL : malloc(row * PANEL_H);
+    if (saved) {
+        for (int y = 0; y < PANEL_H; ++y)
+            memcpy(saved + y * row, visible + y * fix.line_length, row);
+        pid_t menu = fork();
+        if (!menu) {
+            lv_init();
+            lv_disp_draw_buf_t buffer;
+            lv_disp_drv_t driver;
+            lv_disp_draw_buf_init(&buffer, pixels, NULL, PANEL_W * ROWS);
+            lv_disp_drv_init(&driver);
+            driver.hor_res = PANEL_W;
+            driver.ver_res = PANEL_H;
+            driver.draw_buf = &buffer;
+            driver.flush_cb = flush;
+            if (!lv_disp_drv_register(&driver)) _exit(EXIT_FAILURE);
+            if (touch_fd >= 0) wb_enable_touch();
+            wb_init();
+            wb_game_menu(legacy, overlay_can_return(game));
+            alarm(180);
+            if (run(inputs, &count) != EXIT_SUCCESS) _exit(EXIT_FAILURE);
+            _exit(wb_return_requested() ? 3 : wb_native_requested() ? 2 : 0);
+        }
+        if (menu > 0) {
+            int status;
+            pid_t rc;
+            do {
+                if (interrupted) kill(menu, SIGTERM);
+                rc = waitpid(menu, &status, 0);
+            } while (rc < 0 && errno == EINTR);
+            if (rc == menu && WIFEXITED(status)) result = WEXITSTATUS(status);
+        }
+        for (int y = 0; y < PANEL_H; ++y)
+            memcpy(visible + y * fix.line_length, saved + y * row, row);
+        free(saved);
+    }
+    if (fd >= 0) {
+        munmap(mapping, fix.smem_len);
+        close(fd);
+    }
+    if (!interrupted && result == 3) return overlay_return(game);
+    overlay_resume(game, !interrupted && result == 2);
+    return result == 2 ? 0 : result;
+}
+
 int main(int argc, char **argv)
 {
-    if (argc > 2 || (argc == 2 && strcmp(argv[1], "--held-start"))) {
-        fprintf(stderr, "usage: %s [--held-start]\n", argv[0]);
+    bool overlay = argc == 2 && !strcmp(argv[1], "--game-menu");
+    if (argc > 2 || (argc == 2 && !overlay && strcmp(argv[1], "--held-start"))) {
+        fprintf(stderr, "usage: %s [--held-start|--game-menu]\n", argv[0]);
         return EXIT_FAILURE;
     }
     struct sigaction sa = {.sa_handler = stop};
@@ -385,9 +503,11 @@ int main(int argc, char **argv)
     sigaction(SIGUSR1, &sa, NULL);
 
     int result = EXIT_FAILURE;
-    struct pollfd inputs[MAX_INPUTS];
-    int count = open_inputs(inputs);
-    if (argc == 2) {
+    struct pollfd inputs[MAX_INPUTS + 1];
+    int count = scan_inputs(inputs, 0);
+    if (overlay) {
+        if (count) result = game_overlay(inputs, count);
+    } else if (argc == 2) {
         for (int i = 0; i < count; ++i)
             if (held_start(inputs[i].fd)) result = EXIT_SUCCESS;
     } else if (!count) {
@@ -407,7 +527,7 @@ int main(int argc, char **argv)
             if (lv_disp_drv_register(&driver)) {
                 if (touch_fd >= 0) wb_enable_touch();
                 wb_init();
-                result = run(inputs, count);
+                result = run(inputs, &count);
                 while (result == EXIT_SUCCESS && !interrupted && wb_play_pending()) {
                     /* Drop stale input and the fb mapping before starting the
                      * emulator. SDL may pan or reconfigure fb0 while we wait. */
@@ -416,13 +536,13 @@ int main(int argc, char **argv)
                     munmap(mapping, fix.smem_len);
                     close(fd);
                     wb_play_selected();
-                    count = open_inputs(inputs);
+                    count = scan_inputs(inputs, 0);
                     fd = open_fb();
                     if (fd < 0 || !count || interrupted) {
                         result = EXIT_FAILURE;
                         break;
                     }
-                    result = run(inputs, count);
+                    result = run(inputs, &count);
                 }
                 wb_shutdown();
             }

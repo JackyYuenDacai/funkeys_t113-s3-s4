@@ -1,0 +1,23 @@
+Handle SDL_QUIT during gameplay as well as in the native menu. Leave
+through the main loop so quit() can flush saves and close the core.
+
+--- a/plat_sdl.c
++++ b/plat_sdl.c
+@@ -2,6 +2,7 @@
+ #include <unistd.h>
+ #include <sys/time.h>
+ #include "core.h"
++#include "main.h"
+ #include "libpicofe/fonts.h"
+ #include "libpicofe/plat.h"
+ #include "menu.h"
+@@ -512,6 +513,9 @@
+ 
+ void plat_sdl_event_handler(void *event_)
+ {
++	const SDL_Event *event = event_;
++	if (event->type == SDL_QUIT)
++		should_quit = true;
+ }
+ 
+ int plat_init(void)

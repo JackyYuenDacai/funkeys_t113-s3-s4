@@ -2,13 +2,15 @@
 #define FUNKEY_WORKBENCH_H
 
 #include <stdbool.h>
+#include <stdint.h>
 #include <stddef.h>
 
 enum key { WB_UP, WB_DOWN, WB_LEFT, WB_RIGHT, WB_A, WB_B, WB_START };
 enum page {
     PAGE_HOME, PAGE_CAN, PAGE_SERIAL, PAGE_I2C, PAGE_GPIO,
     PAGE_LOGS, PAGE_TOOLS, PAGE_GAMES, PAGE_SETTINGS,
-    PAGE_DISPLAY, PAGE_SYSTEM, PAGE_COLORS, PAGE_BUTTONS, PAGE_LOG_VIEW
+    PAGE_DISPLAY, PAGE_SYSTEM, PAGE_COLORS, PAGE_BUTTONS, PAGE_LOG_VIEW, PAGE_CONNECTIONS, PAGE_UTILITIES, PAGE_UTILITY,
+    PAGE_GESTURES, PAGE_SOUNDS, PAGE_QUICK
 };
 
 #define WB_ROWS 10
@@ -28,9 +30,13 @@ struct game_card {
 struct view {
     char title[40], subtitle[80], lines[WB_ROWS][WB_COLS], hint[96];
     int selected;
+    int volume;
+    const uint16_t *image;
+    int width, height;
     struct game_card cards[GAME_ROWS];
     char indicator[28];
     bool keyboard;
+    char keycaps[40][6];
 };
 
 void wb_init(void);
@@ -39,6 +45,10 @@ void wb_tap(int x, int y);
 void wb_key(enum key key);
 void wb_tick(void);
 void wb_home(void);
+void wb_system_menu(void);
+void wb_game_menu(bool legacy, bool can_return);
+bool wb_native_requested(void);
+bool wb_return_requested(void);
 bool wb_done(void);
 void wb_shutdown(void);
 void wb_reopen(void);
@@ -50,6 +60,8 @@ int wb_read_log(const char *name, char lines[][WB_COLS], int cap);
 int wb_games_first(bool enabled);
 bool wb_games_enabled(void);
 int wb_battery(void);
+int wb_volume(void);
+int board_battery(void);
 int wb_inspect(enum page page, char lines[][WB_COLS], int cap);
 
 void debug_enter(enum page page);

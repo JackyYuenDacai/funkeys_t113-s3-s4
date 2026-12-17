@@ -171,7 +171,7 @@ int wb_emulators(int system, const char *filename, const char *root,
         }
         if (!strcmp(e.id, "drastic"))
             e.available = e.available && installed(root, GAMES "drastic/drastic", true) &&
-                          installed(root, "/lib/ld-linux-armhf.so.3", true);
+                          installed(root, GAMES "drastic/hack/lib/ld-linux-armhf.so.3", true);
         out[count++] = e;
     }
     return count;

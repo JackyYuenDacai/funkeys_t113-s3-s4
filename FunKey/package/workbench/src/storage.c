@@ -246,3 +246,67 @@ int wb_battery(void)
     closedir(dir);
     return percent;
 }
+
+#include "controls.h"
+#define CONTROLS_FILE "controls-v1"
+
+/* One digit per field. Reject incomplete writes, extra bytes and unknown
+ * action IDs. The shared SD partition can be edited by the USB host. */
+static bool valid_controls(const struct controls *c)
+{
+    for (int i = 0; i < GESTURES; ++i)
+        if ((unsigned)c->binding[i] >= ACTIONS) return false;
+    return (unsigned)c->enabled <= 1 && (unsigned)c->move < TONES &&
+           (unsigned)c->open < TONES && (unsigned)c->level <= 5;
+}
+
+int controls_load(struct controls *c)
+{
+    *c = DEFAULT_CONTROLS;
+    int dir = storage(false, false);
+    if (dir == -ENOENT) return 0;
+    c->enabled = 0;
+    if (dir < 0) return dir;
+    int fd = openat(dir, CONTROLS_FILE, O_RDONLY|O_NONBLOCK|O_CLOEXEC|O_NOFOLLOW);
+    int error = errno;
+    close(dir);
+    if (fd < 0) {
+        if (error != ENOENT) return -error;
+        *c = DEFAULT_CONTROLS;
+        return 0;
+    }
+    struct stat st;
+    char data[10];
+    ssize_t n = fstat(fd, &st) || !S_ISREG(st.st_mode) ? -1 : read(fd, data, sizeof(data));
+    close(fd);
+    if (n != 9 || data[8] != '\n') return -EINVAL;
+    for (int i = 0; i < 8; ++i) data[i] -= '0';
+    struct controls tmp = {data[0], {data[1],data[2],data[3],data[4]}, data[5],data[6],data[7]};
+    if (!valid_controls(&tmp)) return -EINVAL;
+    *c = tmp;
+    return 0;
+}
+
+int controls_save(const struct controls *c)
+{
+    if (!valid_controls(c)) return -EINVAL;
+    int dir = storage(false, true);
+    if (dir < 0) return dir;
+    char data[10], tmp[48];
+    snprintf(data, sizeof(data), "%d%d%d%d%d%d%d%d\n", c->enabled,
+             c->binding[0],c->binding[1],c->binding[2],c->binding[3],c->move,c->open,c->level);
+    snprintf(tmp, sizeof(tmp), ".controls-%ld.tmp", (long)getpid());
+    int fd = openat(dir, tmp, NEW_FILE, 0644);
+    int rc = 0;
+    if (fd < 0) rc = -errno;
+    else {
+        if (write(fd, data, 9) != 9) rc = -EIO;
+        if (!rc && fsync(fd)) rc = -errno;
+        if (close(fd) && !rc) rc = -errno;
+        if (!rc && renameat(dir, tmp, dir, CONTROLS_FILE)) rc = -errno;
+        if (rc) unlinkat(dir, tmp, 0);
+        else if (fsync(dir)) rc = -errno;
+    }
+    close(dir);
+    return rc;
+}

@@ -78,6 +78,24 @@ int main(void)
         snprintf(path, sizeof(path), "%s%s", root, dirs[i]);
         assert(make_dir(path) == 0);
     }
+    const char *ds_dirs[] = {"/usr/games/drastic", "/usr/games/drastic/hack",
+                             "/usr/games/drastic/hack/lib"};
+    const char *ds_files[] = {"/usr/games/drastic/launch.sh", "/usr/games/drastic/drastic",
+                              "/usr/games/drastic/hack/lib/ld-linux-armhf.so.3"};
+    for (int i = 0; i < 3; ++i) {
+        snprintf(path, sizeof(path), "%s%s", root, ds_dirs[i]);
+        assert(make_dir(path) == 0);
+        snprintf(path, sizeof(path), "%s%s", root, ds_files[i]);
+        fixture(path);
+        assert(wb_emulators(system_id("nds"), "Game.nds", root, list, 1) == 1);
+        assert(!strcmp(list[0].id, "drastic") && list[0].available == (i == 2));
+    }
+    for (int i = 2; i >= 0; --i) {
+        snprintf(path, sizeof(path), "%s%s", root, ds_files[i]);
+        assert(!remove(path));
+        snprintf(path, sizeof(path), "%s%s", root, ds_dirs[i]);
+        assert(!drop_dir(path));
+    }
     char pico[256], native[256], core[256];
     snprintf(pico, sizeof(pico), "%s/usr/games/picoarch", root);
     snprintf(native, sizeof(native), "%s/usr/games/gpsp", root);

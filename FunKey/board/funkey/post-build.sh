@@ -14,12 +14,13 @@ sed -i '3iexport PATH=/sbin:/usr/sbin:/bin:/usr/bin:/usr/local/sbin:/usr/local/b
 rm -f ${TARGET_DIR}/etc/init.d/S01syslogd ${TARGET_DIR}/etc/init.d/S02klogd
 
 # Remove dhcp lib dir and link to /tmp
-rm -rf ${TARGET_DIR}/var/lib/dhcp/
-ln -s /tmp ${TARGET_DIR}/var/lib/dhcp
+rm -rf -- "${TARGET_DIR:?}/var/lib/dhcp"
+ln -sT /tmp "${TARGET_DIR}/var/lib/dhcp"
 
 # Remove dhcpcd dir and link to /tmp
-rm -rf ${TARGET_DIR}/var/db/dhcpcd/
-ln -s /tmp ${TARGET_DIR}/var/db/dhcpcd
+mkdir -p "${TARGET_DIR:?}/var/db"
+rm -rf -- "${TARGET_DIR:?}/var/db/dhcpcd"
+ln -sT /tmp "${TARGET_DIR}/var/db/dhcpcd"
 
 # Redirect drobear keys to /tmp
 rm -rf ${TARGET_DIR}/etc/dropbear

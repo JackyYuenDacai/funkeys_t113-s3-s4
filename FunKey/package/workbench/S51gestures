@@ -1,0 +1,10 @@
+#!/bin/sh
+export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+daemon=/usr/bin/t113-gestures
+pid=/run/t113-gestures.pid
+case "$1" in
+    start) start-stop-daemon -S -q -o -m -b -p "$pid" -x "$daemon" ;;
+    stop) start-stop-daemon -K -q -o -p "$pid" -x "$daemon" ;;
+    restart) "$0" stop && "$0" start ;;
+    *) exit 1 ;;
+esac

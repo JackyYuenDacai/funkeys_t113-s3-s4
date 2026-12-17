@@ -1,4 +1,4 @@
-# FunKey Workbench
+# t113boy-startup
 
 The T113 startup screen runs after assembly tests and before Instant Play.
 It uses the bundled LVGL 8 sources, Linux evdev and a single 1080 × 32
@@ -13,6 +13,10 @@ Use the D-pad to move, A to select and B to go back. Start opens All Tools
 from the home screen. On a touchscreen, tap a tile or use the arrow, A
 and B buttons at the bottom of a tool. Tap the color bars to exit.
 
+Bluetooth and USB gamepads can connect while Startup is running. On
+a DualShock 4, use the D-pad or left stick to move, Cross to select,
+Circle to go back, Options for Start and PS for the System Menu.
+
 **Games** opens the ROM library. **Games → Classic launcher** leaves
 Workbench and runs the original frontend. When a saved session is pending,
 **Resume Instant Play** takes its place so the session is preserved.
@@ -21,6 +25,107 @@ a finger on the screen through the end of boot to enter Workbench once.
 The setting lives in `/mnt/FunKey/workbench/games-first`. If fb0 is
 incompatible, no suitable input is available, or the last input disappears,
 boot continues to the existing launcher. Menu or Esc also exits.
+
+## Handheld controls
+
+The home screen shows the saved system volume and battery percentage.
+The battery gauge checks Linux power supplies, then the T113Boy PMHID
+device or its unbound STM32 on I²C bus 0. A missing reading shows dashes.
+The original `funkey-workbench` path remains available for boot scripts.
+
+Open **Settings** to choose the startup screen or manage connections.
+
+- **Wi-Fi** shows the connection and IP address. Scan, select a network,
+  and choose Join or Enter password. The keyboard cycles through lowercase,
+  uppercase and symbols using the bottom-left key. Password entry is masked.
+  New networks support open and WPA/WPA2 Personal with 8–63 printable ASCII
+  characters. Successful connections save through wpa_supplicant. Select
+  a saved network to reconnect, disconnect or forget it.
+- **Bluetooth** controls the adapter and scans using BlueZ. Put a device
+  into pairing mode, then select it to pair and connect. Startup enables
+  bonding during the pairing request and restores the previous adapter
+  mode afterwards. Pairing that
+  needs a PIN or confirmation on the handheld is unsupported.
+- **USB mass storage** shares the SD data partition through the FunKey
+  OTG gadget. Connect a data cable, select Share SD data, and finish all
+  transfers on the computer. Eject the disk there before selecting Reclaim
+  storage. Leave this screen after the local SD capacity reappears.
+- **System gestures** assigns three-finger swipes up and down and
+  two-finger pinches in and out. Tap a row or use Left and Right to cycle
+  through Off, System Menu, volume up/down and brighter/dimmer. By default
+  either swipe toggles the menu, pinch in lowers volume and pinch out
+  raises it. Lift all fingers within 1.8 seconds to finish a gesture.
+- **Sound effects** offers Off, Tick, Pop and Chime separately for
+  navigation and opening. Tap a preview to replay it. Effects start at
+  60% and follow master volume. Setting the effects level to zero mutes
+  both without changing game audio.
+
+The **System Menu** in T113Boy offers Resume, volume and picture brightness
+controls, Settings and Home. B resumes the previous screen. Brightness
+adjusts the display processor within 20–80 for this session. It does
+not change OLED panel power.
+
+During a game the gesture opens the **T113Boy System Menu** on the
+1080 × 1240 RGB565 framebuffer. Choose **Resume**, tap B, or repeat
+the gesture to return. A three-minute limit automatically resumes the
+game if the menu is left open. Sound effects are suppressed while the
+game owns the audio device. A brief audio gap can occur on resume.
+
+For games launched by T113Boy, choose **Return to startup** and then
+**Exit game and return** to go straight to the home tiles. With buttons,
+press Up from Resume, A, Down, A. Save first since unsaved progress can
+be lost. **Cancel** is selected initially. B cancels the confirmation,
+and repeating the gesture resumes the game. A normal exit through the
+emulator's own menu still goes back to the game browser.
+
+The gesture service checks the active PID recorded by the game launcher.
+A supervisor pauses the recognized process, saves the visible pixels
+and restores them before resuming the process, including on a menu crash.
+A missing PID, an exclusive touch grab or a different video mode can
+prevent the menu from opening. **Emulator menu** sends the original Q
+shortcut for emulator-specific operations. Physical menu keys retain
+their original mappings.
+
+| Program | Original menu implementation | Gesture handling |
+| --- | --- | --- |
+| PicoArch and all cores launched through it | `funkey/fk_menu.c` | Shared menu with native shortcut |
+| gpSP | `menu.c` | Shared menu with native shortcut |
+| GnuBoy | `sys/sdl/sdl-menu.c` | Shared menu with native shortcut |
+| FCEUX | `src/drivers/dingux-sdl/menu.cpp` | Shared menu with native shortcut |
+| PocketSNES | `menu/menu.cpp` | Shared menu with native shortcut |
+| PCSX ReARMed | `frontend/menu.c` | Shared menu with native shortcut |
+| PicoDrive | `platform/common/menu_pico.c` | Shared menu with native shortcut |
+| Mednafen | `src/drivers/menu.cpp` | Shared menu with native shortcut |
+| GMenu2X and RetroFE | Separate frontend menus | Shared menu with native shortcut |
+| SDLRetro | Separate binary | Shared menu only |
+| DraStic | T113 SDL2 and core menus | Shared menu only |
+
+The legacy `keymap` helper skips its GPIO mapping commands when
+`fkgpiod` is absent. Waiting on an unread FIFO there previously blocked
+PicoArch before it could draw its menu.
+
+The service `/etc/init.d/S51gestures` monitors the LGE multitouch device
+without grabbing it. Apps still receive their original touches. Gesture
+and sound assignments save automatically to
+`/mnt/FunKey/workbench/controls-v1`. Gesture actions pause while the
+SD data partition is shared over USB. The PC simulator keeps settings
+in memory and does not access audio or input hardware.
+
+Open **Utilities** for the following tools.
+
+| Tool | Use |
+| --- | --- |
+| Save backup | Copy common save and state files to a new folder under `/mnt/Save backups` on the same card. Copy this folder to another disk for protection against card failure. |
+| Files | Browse SD folders and check file sizes without modifying files. |
+| ROM scan | Count matching files across the 16 systems. A multi-track game can contribute several files. |
+| Storage | Check free space and open the USB sharing controls. |
+| Gallery | Browse PNG images and open a preview up to 4 megapixels per source. |
+| Play timer | View the last game duration and total game time in this launcher session. |
+| Boot mode | Open Settings to choose the startup screen. |
+| Diagnostics | Open All Tools, also available with Start from home. |
+
+The Windows simulator uses mock connections and does not operate the
+host's radios or removable media. SD utilities run on the handheld.
 
 ## ROMs and emulators
 
@@ -53,6 +158,30 @@ fixed executables under `/usr/games` and checks for PicoArch cores in
 cores because they execute native code. The catalog checks installed files
 and format compatibility. BIOS files and emulator dependencies still need
 to be present. No ROMs or emulator binaries are bundled with Workbench.
+
+### Nintendo DS
+
+Put `.nds` titles in `/mnt/NDS` and open **Games → Browse ROMs →
+Nintendo DS → Choose emulator → DraStic**. Config, saves and states
+live under `/mnt/FunKey/drastic`. A transient working directory under
+`/run` points at those files and the read-only assets.
+
+The Buildroot package pins [JackyYuenDacai/nds at ac75f875](https://github.com/JackyYuenDacai/nds/commit/ac75f87585bc28b6a725842b233d230292e62a79)
+from `t113-s4`. Build with Python 3.9+, dpkg-deb and an ARMHF glibc
+cross compiler. Set `STEWARD_NDS_CROSS` to override the default
+`arm-linux-gnueabihf-` prefix. The package runs the T113 scaler tests,
+keeps its loader and libraries under `/usr/games/drastic/hack/lib` and
+links the missing ARMHF interpreter path to this loader on the musl
+image. The kernel launches the unmodified core directly so the heap
+stays clear of its fixed DS memory mappings. The launcher uses software
+scaling to avoid an unsafe framebuffer export on this board. Run
+`/usr/games/drastic/launch.sh --check` to verify the loader and devices
+without taking over the screen. The packaged port also accepts one Linux
+gamepad alongside the keyboard and touchscreen. Cross, Circle, Triangle
+and Square map to A, B, X and Y. Options and Share map to Start and
+Select. PS acts as the NDS Menu key. Use the configured touchscreen
+gesture for the T113Boy System Menu during play. See
+`/usr/games/drastic/t113-README.md` for the keyboard and menu shortcuts.
 
 ## Windows simulator
 
