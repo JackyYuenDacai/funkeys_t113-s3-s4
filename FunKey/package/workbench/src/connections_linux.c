@@ -1,6 +1,6 @@
 #define _GNU_SOURCE
 #include "connections.h"
-#include <gio/gio.h>
+#include "pair_agent.h"
 #include <openssl/evp.h>
 #include <openssl/crypto.h>
 #include <fcntl.h>
@@ -334,7 +334,7 @@ static GVariant *call(GDBusConnection *bus, const char *path, const char *iface,
                       const char *method, GVariant *args)
 {
     return g_dbus_connection_call_sync(bus, "org.bluez", path, iface, method,
-        args, NULL, G_DBUS_CALL_FLAGS_NONE, !strcmp(method, "Pair") ? 25000 : 8000, NULL, NULL);
+        args, NULL, G_DBUS_CALL_FLAGS_NONE, 8000, NULL, NULL);
 }
 
 static bool action(GDBusConnection *bus, const char *path, const char *iface,
@@ -371,8 +371,7 @@ static bool pair_device(GDBusConnection *bus, const char *path, struct connectio
         MSG("Could not enable Bluetooth pairing");
         return false;
     }
-    bool paired = action(bus, path, DEVICE, "Pair", NULL);
-    if (!paired) MSG("Pair failed. Check pairing mode or PIN.");
+    bool paired = pair_agent_run(bus, path, out->message, sizeof(out->message));
     if (restore && !pairable(bus, false)) MSG("Could not turn off pairing mode");
     return paired;
 }
@@ -391,10 +390,12 @@ static void bluetooth(const struct request *r, struct connections *out)
             action(bus, ADAPTER, POWERED, "StopDiscovery", NULL);
         } else MSG("Discovery failed. Check Bluetooth power.");
     } else if (r->op == JOIN || r->op == FORGET || r->op == DROP_LINK) {
-        char path[64];
-        SET(path, ADAPTER "/dev_%s", r->target.address);
-        g_strdelimit(path, ":", '_');
-        if (!g_variant_is_object_path(path)) { MSG("Invalid Bluetooth address"); return; }
+        /* LE identity resolution can change Address while the object path stays put. */
+        const char *path = r->target.device_path;
+        if (!g_str_has_prefix(path, ADAPTER "/dev_") || !g_variant_is_object_path(path)) {
+            MSG("Invalid Bluetooth device");
+            return;
+        }
         bool paired = r->target.saved;
         if (r->op == FORGET || (r->op == JOIN && !paired)) {
             bool restore;
@@ -430,12 +431,14 @@ static void bluetooth(const struct request *r, struct connections *out)
                 SET(out->status, "Bluetooth %s", out->powered ? "on" : "off");
             }
         }
-        if (!g_str_has_prefix(path, ADAPTER "/dev_") || out->count >= (int)G_N_ELEMENTS(out->peers)) continue;
+        if (!g_str_has_prefix(path, ADAPTER "/dev_") || strlen(path) >= sizeof(out->peers[0].device_path)
+            || out->count >= (int)G_N_ELEMENTS(out->peers)) continue;
         g_autoptr(GVariant) d = g_variant_lookup_value(interfaces, DEVICE, NULL);
         const char *addr, *alias;
         if (!d || !g_variant_lookup(d, "Address", "&s", &addr)) continue;
         if (!g_variant_lookup(d, "Alias", "&s", &alias)) alias = addr;
         struct peer *p = &out->peers[out->count++];
+        SET(p->device_path, "%s", path);
         SET(p->address, "%s", addr);
         SET(p->name, "%.60s", alias);
         if (!g_utf8_validate(p->name, -1, NULL)) SET(p->name, "%s", addr);
@@ -468,6 +471,7 @@ void connection_start(const struct request *request)
 {
     struct request *r = g_new(struct request, 1);
     *r = *request;
+    pair_agent_reset();
     g_atomic_int_set(&ready, 0);
     thread = g_thread_new("connections", worker, r);
 }

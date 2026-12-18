@@ -7,8 +7,25 @@ enum service { WIFI, BLUETOOTH, USB_STORAGE };
 enum operation { STATUS, POWER, SCAN, JOIN, DROP_LINK, FORGET, SHARE, RECLAIM };
 enum security { OPEN, PSK, UNSUPPORTED };
 
+/* Only display/compare prompts carry a code. Entered secrets travel back
+ * in a single reply, never in a shared view or a saved peer record. */
+enum pair_kind { PAIR_NONE, PAIR_PIN, PAIR_PASSKEY, PAIR_COMPARE, PAIR_AUTHORIZE, PAIR_DISPLAY };
+struct pair_prompt {
+    unsigned id;
+    enum pair_kind kind;
+    char code[17];
+    unsigned entered;
+};
+struct pair_prompt connection_prompt(void);
+/* NULL cancels the pairing attempt. An empty string confirms a match. */
+void connection_reply(unsigned id, const char *answer);
+
 struct peer {
-    char name[64], address[18], ssid[33];
+    char name[64], address[18];
+    union {
+        char ssid[33];
+        char device_path[48];
+    };
     int network, signal;
     enum security security;
     bool connected, saved;

@@ -311,14 +311,19 @@ static void home_screen(void)
 
 enum { CARD_TOP = 266, CARD_STEP = 121, CARD_H = 110, KBD_TOP = 302, KBD_STEP = 148 };
 
+static int key_columns(void) { return model.number_pad ? 3 : 8; }
+static int key_pitch(void) { return 1024 / key_columns(); }
+
 int render_game_item(int x, int y, bool keyboard)
 {
     if (x < 28 || x >= 1052) return -1;
     if (keyboard) {
         int dy = y - KBD_TOP;
-        if (dy < 0 || dy >= 5 * KBD_STEP || dy % KBD_STEP >= 130 || (x - 28) % 128 >= 118)
+        int pitch = key_pitch();
+        if (dy < 0 || dy >= 5 * KBD_STEP || dy % KBD_STEP >= 130 ||
+            (x - 28) / pitch >= key_columns() || (x - 28) % pitch >= pitch - 10)
             return -1;
-        return (dy / KBD_STEP) * 8 + (x - 28) / 128;
+        return (dy / KBD_STEP) * key_columns() + (x - 28) / pitch;
     }
     int dy = y - CARD_TOP;
     if (dy < 0 || dy >= GAME_ROWS * CARD_STEP || dy % CARD_STEP >= CARD_H) return -1;
@@ -377,11 +382,14 @@ static void game_cards(void)
 {
     text(714, 169, 316, model.indicator, &lv_font_montserrat_28, MINT, LV_TEXT_ALIGN_RIGHT);
     if (model.keyboard) {
-        for (int i = 0; i < 40; ++i) {
-            int x = 28 + i % 8 * 128, y = KBD_TOP + i / 8 * KBD_STEP;
+        int cols = key_columns(), pitch = key_pitch();
+        for (int i = 0; i < cols * 5; ++i) {
+            if (model.number_pad && !*model.keycaps[i]) continue;
+            int x = 28 + i % cols * pitch, y = KBD_TOP + i / cols * KBD_STEP;
             bool active = model.selected == i;
-            box(x, y, 118, 130, 21, active ? MINT : i == 39 ? 0x115651 : TILE);
-            text(x + 6, y + 65, 106, current == PAGE_GAMES ? games_key_name(i) : model.keycaps[i],
+            bool submit = i == (model.number_pad ? 11 : 39);
+            box(x, y, pitch-10, 130, 21, active ? MINT : submit ? 0x115651 : TILE);
+            text(x + 6, y + 65, pitch-22, current == PAGE_GAMES ? games_key_name(i) : model.keycaps[i],
                  current == PAGE_CONNECTIONS && i >= 36 ? &lv_font_montserrat_32 : &lv_font_montserrat_40,
                  active ? NAVY : WHITE, LV_TEXT_ALIGN_CENTER);
         }
@@ -468,18 +476,19 @@ void render_view(enum page page, const struct view *v, int battery)
 {
     lv_obj_t *screen = lv_scr_act();
     if (page != current || v->image != model.image || v->volume != model.volume || charge != battery || model.keyboard != v->keyboard ||
-        memcmp(model.keycaps, v->keycaps, sizeof(v->keycaps)) ||
+        model.number_pad != v->number_pad || memcmp(model.keycaps, v->keycaps, sizeof(v->keycaps)) ||
         strcmp(model.indicator, v->indicator) || strcmp(model.title, v->title) ||
         strcmp(model.subtitle, v->subtitle) || strcmp(model.hint, v->hint)) {
         lv_obj_invalidate(screen);
     } else if (page == PAGE_GAMES || page == PAGE_CONNECTIONS) {
-        for (int i = 0; i < (v->keyboard ? 40 : GAME_ROWS); i++) {
+        int cols = key_columns(), pitch = key_pitch();
+        for (int i = 0; i < (v->keyboard ? cols * 5 : GAME_ROWS); i++) {
             if ((model.selected == i) == (v->selected == i) &&
                 (v->keyboard || (!strcmp(model.lines[i], v->lines[i]) &&
                   !memcmp(&model.cards[i], &v->cards[i], sizeof(v->cards[i]))))) continue;
-            int y = v->keyboard ? KBD_TOP + i/8*KBD_STEP : CARD_TOP + i*CARD_STEP;
-            int x = v->keyboard ? 28 + (i%8)*128 : 28;
-            lv_area_t area = {x, y, v->keyboard ? x+117 : 1051, y+(v->keyboard ? 129 : CARD_H-1)};
+            int y = v->keyboard ? KBD_TOP + i/cols*KBD_STEP : CARD_TOP + i*CARD_STEP;
+            int x = v->keyboard ? 28 + (i%cols)*pitch : 28;
+            lv_area_t area = {x, y, v->keyboard ? x+pitch-11 : 1051, y+(v->keyboard ? 129 : CARD_H-1)};
             lv_obj_invalidate_area(screen, &area);
         }
     } else {

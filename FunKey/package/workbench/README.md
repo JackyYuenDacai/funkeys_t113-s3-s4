@@ -41,11 +41,23 @@ Open **Settings** to choose the startup screen or manage connections.
   New networks support open and WPA/WPA2 Personal with 8–63 printable ASCII
   characters. Successful connections save through wpa_supplicant. Select
   a saved network to reconnect, disconnect or forget it.
-- **Bluetooth** controls the adapter and scans using BlueZ. Put a device
-  into pairing mode, then select it to pair and connect. Startup enables
-  bonding during the pairing request and restores the previous adapter
-  mode afterwards. Pairing that
-  needs a PIN or confirmation on the handheld is unsupported.
+- **Bluetooth** controls the adapter and scans using BlueZ. Put the peripheral
+  in pairing mode, choose **Scan**, select it and choose **Pair and connect**.
+  When BlueZ requests a code or confirmation, check the name and address
+  on the prompt before continuing.
+  - For a PIN, enter the device's code including any leading zeros. Use
+    **ABC** for letters and **123** to return to digits. PINs can have
+    1–16 letters or digits. A passkey accepts 1–6 digits.
+  - Tap the keypad or use the D-pad and A. Choose **Del** to correct
+    a digit, **Pair** or Start to submit, or B to cancel. Startup shows
+    the character count and does not save the entered code.
+  - If both screens show a number, choose **Codes match** only when the
+    numbers agree. If prompted to type on a Bluetooth keyboard, enter the
+    displayed code on that keyboard and press Enter.
+  - BlueZ saves successful bonds. Choose **Connect** to reconnect or
+    **Forget** to remove the bond. Startup restores the previous pairing
+    mode after each attempt. It handles pairing initiated from this menu
+    and does not automatically mark devices as trusted.
 - **USB mass storage** shares the SD data partition through the FunKey
   OTG gadget. Connect a data cable, select Share SD data, and finish all
   transfers on the computer. Eject the disk there before selecting Reclaim
@@ -198,6 +210,11 @@ traffic and never executes the mock files. Favorites, recents and emulator
 choices persist inside the mock card. Debug logs and boot preferences
 stay in memory.
 
+Try **Settings → Bluetooth → Scan** with the simulated **Legacy PIN speaker**
+(`0042`) or **Passkey sensor** (`012345`). These codes work only in the
+simulator. The list also includes a code comparison, a keyboard that
+simulates typing the displayed code and a pairing authorization request.
+
 | Control | PC input |
 | --- | --- |
 | Move or page | Arrow keys or click the on-screen controls |
@@ -273,6 +290,8 @@ To run the isolated tests from the repository root with CMake 3.13 or newer,
 use the following commands. The tests use a memory flush callback and
 mocked ports. Linux also runs storage, pseudo-terminal, display parser and
 SocketCAN tests. The latter skips socket filter checks if unavailable.
+With GIO development files, pkg-config and dbus-daemon installed on Linux,
+CTest also runs the BlueZ pairing agent against a private test bus.
 
 ```sh
 cmake -S FunKey/package/workbench -B /tmp/funkey-wb -DWB_HOST_TEST=ON

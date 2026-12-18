@@ -1,6 +1,7 @@
 #include "preferences.h"
 #include "wb.h"
 #include "games.h"
+#include "connections.h"
 #include "lvgl.h"
 #include "wb_can.h"
 #include "wb_serial.h"
@@ -96,6 +97,36 @@ static void press(enum key key)
     lv_refr_now(NULL);
 }
 
+static void bluetooth_keypad(void)
+{
+    wb_tap(150, 303+3*86); /* Settings -> Bluetooth */
+    wb_tick();
+    wb_tap(220, 320+2*121); /* Scan */
+    wb_tick();
+    wb_tap(220, 320+4*121); /* Legacy PIN speaker */
+    wb_tap(220, 320);       /* Pair and connect */
+    wb_tick();
+    lv_refr_now(NULL);
+    assert(connection_prompt().kind == PAIR_PIN);
+    wb_tap(365, 365); /* gap between the first two buttons */
+    wb_tap(190, 365+4*148); /* ABC */
+    struct view letters = {0};
+    connections_view(&letters);
+    assert(letters.keyboard && !letters.number_pad);
+    wb_tap(730, 365+4*148); /* 123 on the eight-column keyboard */
+    wb_tap(530, 365+3*148); /* 0 */
+    wb_tap(530, 365+3*148); /* 0 */
+    wb_tap(190, 365+148);   /* 4 */
+    wb_tap(530, 365);       /* 2 */
+    wb_tap(870, 365+3*148); /* Pair */
+    wb_tick();
+    lv_refr_now(NULL);
+    struct view list = {0};
+    connections_view(&list);
+    assert(!list.keyboard && !strcmp(list.cards[4].tag, "Connected"));
+    press(WB_B);
+}
+
 int main(void)
 {
     lv_disp_drv_t drv;
@@ -161,6 +192,7 @@ int main(void)
     assert(preferences.level == 2);
     press(WB_DOWN); press(WB_A); press(WB_DOWN); press(WB_A);
     press(WB_B);
+    bluetooth_keypad();
     press(WB_B); press(WB_LEFT); press(WB_A);
     assert(!wb_done());
     press(WB_DOWN); press(WB_A); /* Empty recently played */

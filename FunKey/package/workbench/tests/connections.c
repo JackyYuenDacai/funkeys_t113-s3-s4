@@ -9,6 +9,116 @@ static struct view show(void)
     connections_view(&v);
     return v;
 }
+
+static void open_peer(int row)
+{
+    connections_tap(row);
+    connections_tap(0);
+    assert(connections_tick());
+}
+
+static void digits(const char *s)
+{
+    assert(connections_keyboard());
+    for (; *s; s++) connections_tap(*s == '0' ? 10 : *s - '1');
+}
+
+static bool visible(const char *code)
+{
+    struct view v = show();
+    if (strstr(v.title,code) || strstr(v.subtitle,code) || strstr(v.indicator,code) || strstr(v.hint,code))
+        return true;
+    for (int i=0; i<GAME_ROWS; i++)
+        if (strstr(v.lines[i],code) || strstr(v.cards[i].detail,code)) return true;
+    return false;
+}
+
+static void bluetooth(void)
+{
+    connections_enter(BLUETOOTH);
+    assert(connections_tick());
+    connections_tap(2);
+    assert(connections_tick());
+    open_peer(3);
+    assert(!strcmp(show().cards[3].tag,"Connected")); /* PIN-free */
+
+    open_peer(4);
+    assert(connection_prompt().kind == PAIR_PIN);
+    unsigned previous = connection_prompt().id;
+    connections_tap(11); /* Empty PIN */
+    assert(connections_keyboard());
+    connections_tap(12); /* Alphanumeric entry */
+    assert(show().keycaps[0][0] == 'a');
+    connections_tap(0);
+    connections_tap(36);
+    assert(show().keycaps[0][0] == 'A');
+    connections_tap(0);
+    connections_tap(37);
+    assert(show().keycaps[0][0] == '1');
+    digits("123456789012345");
+    assert(!strcmp(show().indicator, "16 / 16"));
+    assert(strstr(show().hint, "maximum"));
+    assert(!connections_key(WB_B));
+    assert(connections_tick() && !show().cards[4].tag[0]);
+    open_peer(4);
+    connection_reply(previous, "0042"); /* A stale answer cannot accept a new request. */
+    assert(connection_prompt().kind == PAIR_PIN);
+    digits("1234");
+    assert(!visible("1234"));
+    connections_tap(11);
+    assert(connections_tick() && !show().cards[4].tag[0]);
+    assert(!strcmp(show().cards[3].tag,"Connected"));
+
+    open_peer(4);
+    digits("123");
+    connections_tap(13); /* Clear */
+    digits("0");
+    connections_key(WB_A); /* Repeat zero via D-pad focus */
+    digits("43");
+    connections_tap(9); /* Delete */
+    digits("2");
+    assert(!visible("0042"));
+    connections_tap(11);
+    assert(connections_tick() && !strcmp(show().cards[4].tag,"Connected"));
+    open_peer(4); /* Disconnect */
+    connections_tap(2); /* Scan again */
+    assert(connections_tick() && !strcmp(show().cards[4].tag,"Saved"));
+    open_peer(4); /* Reconnect with the saved bond */
+    assert(!connections_keyboard() && !strcmp(show().cards[4].tag,"Connected"));
+    connections_tap(4);
+    connections_tap(1);
+    connections_tap(1);
+    assert(connections_tick() && !show().cards[4].tag[0]);
+
+    open_peer(5);
+    assert(connection_prompt().kind == PAIR_PASSKEY);
+    digits("012345");
+    digits("6");
+    assert(!strcmp(show().indicator, "6 / 6") && strstr(show().hint, "maximum"));
+    assert(!visible("012345"));
+    connections_key(WB_START);
+    assert(connections_tick() && !strcmp(show().cards[5].tag,"Connected"));
+    open_peer(6);
+    assert(visible("001234") && show().selected == 0);
+    connections_key(WB_A); /* Cancel by default */
+    assert(connections_tick() && !show().cards[6].tag[0]);
+    open_peer(6);
+    connections_key(WB_DOWN);
+    connections_key(WB_A);
+    assert(connections_tick() && !strcmp(show().cards[6].tag,"Connected"));
+
+    connections_key(WB_RIGHT); /* Second page */
+    open_peer(0);
+    assert(visible("000321"));
+    for (int i=0; i<200; i++) connections_tick();
+    connections_key(WB_RIGHT);
+    assert(!strcmp(show().cards[0].tag,"Connected"));
+    open_peer(1);
+    assert(connection_prompt().kind == PAIR_AUTHORIZE);
+    connections_leave();
+    assert(connection_prompt().kind == PAIR_NONE);
+}
+
 int main(void)
 {
     connections_enter(WIFI);
@@ -34,14 +144,7 @@ int main(void)
     connections_tap(1);
     assert(connections_tick() && !show().cards[3].tag[0]);
     connections_leave();
-    connections_enter(BLUETOOTH);
-    assert(connections_tick());
-    connections_tap(2);
-    assert(connections_tick());
-    connections_tap(3);
-    connections_tap(0);
-    assert(connections_tick() && !strcmp(show().cards[3].tag,"Connected"));
-    connections_leave();
+    bluetooth();
     connections_enter(USB_STORAGE);
     assert(connections_tick());
     connections_tap(0);

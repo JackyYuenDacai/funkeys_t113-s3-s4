@@ -35,7 +35,7 @@ struct view {
     int width, height;
     struct game_card cards[GAME_ROWS];
     char indicator[28];
-    bool keyboard;
+    bool keyboard, number_pad;
     char keycaps[40][6];
 };
 

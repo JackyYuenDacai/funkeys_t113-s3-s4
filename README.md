@@ -12,6 +12,8 @@ lets you try the same controls with sample data.
 The FunKey image starts the XR829 radios at boot. Wi-Fi uses SDIO1 and
 `wlan0`. Bluetooth uses UART1 (`ttyS1`) and the Xradio firmware loader.
 BlueZ powers on the controller when it appears. Pairing stays manual.
+Open **Settings → Bluetooth → Scan** and choose **Pair and connect** on
+the peripheral. Startup supports [PINs, passkeys and code confirmation](FunKey/package/workbench/README.md#handheld-controls).
 The `/mnt/usbnet` file is optional and enables USB networking and SSH
 on the USB address. Neither radio needs this file.
 
