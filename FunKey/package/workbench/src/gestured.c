@@ -1,5 +1,7 @@
 #define _GNU_SOURCE
+#include "battery.h"
 #include "gesture.h"
+#include "overlay.h"
 #include "system_menu.h"
 #include <dirent.h>
 #include <errno.h>
@@ -9,6 +11,7 @@
 #include <poll.h>
 #include <stdio.h>
 #include <string.h>
+#include <time.h>
 #include <unistd.h>
 
 enum { SLOTS = 32 };
@@ -124,29 +127,53 @@ static void dispatch(enum gesture g)
     } else if (a != DISABLED) adjust_control(a);
 }
 
+/* Use the same supervised menu that a gesture would open. The child
+ * revalidates the running emulator and restores it on menu failure. */
+static void check_game_battery(void)
+{
+    bool legacy;
+    int pid = overlay_target(&legacy);
+    if (pid <= 1) return;
+    battery_tick();
+    if (battery_warning_due(pid)) game_menu();
+}
+
 int main(int argc, char **argv)
 {
     if (argc == 2 && !strcmp(argv[1], "--menu")) return launcher_menu() != 0;
     if (argc != 1) return 1;
+    struct sensor s;
+    int fd = -1;
+    uint64_t next_power = 0, next_sensor = 0;
     for (;;) {
-        struct sensor s;
-        int fd = sensor_open(&s);
-        if (fd < 0) { sleep(2); continue; }
+        struct timespec ts;
+        if (clock_gettime(CLOCK_MONOTONIC, &ts)) return 1;
+        uint64_t now = (uint64_t)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
+        if (overlay > 0 && waitpid(overlay, NULL, WNOHANG) == overlay) overlay = 0;
+        if (now >= next_power) {
+            check_game_battery();
+            next_power = now + 5000;
+        }
+        if (fd < 0 && now >= next_sensor) {
+            fd = sensor_open(&s);
+            next_sensor = now + 2000;
+        }
+        /* Battery sampling must still run when no touch events arrive,
+         * including on devices controlled entirely with the D-pad. */
+        uint64_t next = fd < 0 && next_sensor < next_power ? next_sensor : next_power;
+        int delay = (int)(next - now);
+        if (overlay > 0 && delay > 200) delay = 200;
+        struct pollfd p = { .fd = fd, .events = POLLIN };
+        int ready = poll(&p, 1, delay);
+        if (ready < 0 && errno != EINTR) return 1;
+        if (ready <= 0) continue;
         struct input_event e;
-        for (;;) {
-            if (overlay > 0) {
-                if (waitpid(overlay, NULL, WNOHANG) == overlay) overlay = 0;
-                else {
-                    struct pollfd p = { .fd = fd, .events = POLLIN };
-                    if (poll(&p, 1, 200) == 0) continue;
-                }
-            }
-            if (read(fd, &e, sizeof(e)) != sizeof(e)) break;
+        if ((p.revents & POLLIN) && read(fd, &e, sizeof(e)) == sizeof(e)) {
             dispatch(process(&s, e));
-            if (s.dropped && e.type == EV_SYN && e.code == SYN_REPORT && !sync_sensor(fd, &s))
-                break;
+            if (!s.dropped || e.type != EV_SYN || e.code != SYN_REPORT || sync_sensor(fd, &s))
+                continue;
         }
         close(fd);
-        sleep(1);
+        fd = -1;
     }
 }

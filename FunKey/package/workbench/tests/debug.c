@@ -1,4 +1,4 @@
-/* Compile with src/debug.c only. No hardware or LVGL required. */
+/* Test monitor workflows against deterministic CAN and UART fixtures. */
 #ifdef NDEBUG
 #undef NDEBUG
 #endif
@@ -17,7 +17,10 @@ static struct view v;
 static bool link_up, opened, unplug;
 static int pending, filter_id, sent;
 static size_t saved;
-static unsigned char log_bytes[16384];
+static unsigned char log_bytes[32769];
+static char log_type[16];
+static uint32_t tick;
+uint32_t wb_millis(void) { return tick; }
 
 int wb_can_list(struct wb_can_link *l, size_t cap)
 {
@@ -50,7 +53,8 @@ int wb_can_read(int fd, struct wb_can_frame *f)
 {
     assert(fd >= 0);
     if (!pending) return 0;
-    *f = (struct wb_can_frame){ .time = "12:34:56.789", .ident = "1FFFFFFF",
+    *f = (struct wb_can_frame){ .id = 0x1fffffff, .extended = true, .len = 8,
+                               .data = {1,2,3,4,5,6,7,8}, .time = "12:34:56.789", .ident = "1FFFFFFF",
                                .bytes = "01 02 03 04 05 06 07 08" };
     --pending;
     return 1;
@@ -86,18 +90,22 @@ int wb_serial_read(void *data, size_t len)
 
 int wb_serial_write(const void *data, size_t len)
 {
-    assert(opened && len == 1 && *(const unsigned char *)data == 0x10);
+    assert(opened);
+    if (sent == 0) assert(len == 1 && *(const unsigned char *)data == 0x10);
+    else assert(len == 4 && !memcmp(data, "AT\r\n", len));
     sent++;
-    return 1;
+    return (int)len;
 }
 
 void wb_home(void) { debug_leave(); }
 
 int wb_save_log(const char *prefix, const char *data, size_t len)
 {
-    assert(!strcmp(prefix, "can") || !strcmp(prefix, "serial"));
+    assert(strlen(prefix) < sizeof(log_type));
+    strcpy(log_type, prefix);
     assert(len < sizeof(log_bytes));
     memcpy(log_bytes, data, len);
+    log_bytes[len] = 0;
     saved = len;
     return 0;
 }
@@ -137,8 +145,21 @@ int main(void)
     keys("BDDDA");
     assert(filter_id == -1);
     keys("BUUA");
-    assert(saved == 256 * 46 && log_bytes[saved - 1] == '\n');
-    keys("DA");
+    assert(!strcmp(log_type, "can") && saved == 256 * 46 && log_bytes[saved - 1] == '\n');
+    keys("UA");
+    assert(!strcmp(log_type, "can-csv") && strstr((char *)log_bytes, "time,id,format,rtr,dlc"));
+    keys("UUA");
+    assert(!strcmp(v.title, "CAN activity") && strstr(v.lines[1], "1FFFFFFF"));
+    tick += 1500;
+    assert(debug_tick()); /* An idle bus still updates its rates. */
+    keys("AA"); /* Choose the captured ID and arm a trigger. */
+    pending = 4;
+    assert(debug_tick() && !pending);
+    keys("");
+    assert(strstr(v.lines[9], "Triggered"));
+    pending = 2;
+    assert(!debug_tick() && !pending); /* Capture frozen, bus drained. */
+    keys("BUA");
     debug_leave();
 
     debug_enter(PAGE_SERIAL);
@@ -160,12 +181,32 @@ int main(void)
     assert(!sent);
     keys("A");
     assert(sent == 1);
+    keys("B");
+    debug_tap_row(4); /* Command presets */
+    debug_tap_row(1); /* Review AT */
+    keys("A");
+    assert(sent == 1 && !strcmp(v.title, "Serial presets")); /* Default cancel */
+    tick += 25;
+    keys("ADA");
+    assert(sent == 2);
+    keys("B");
+    debug_tap_row(5);
+    keys("");
+    assert(!strcmp(v.title, "Byte inspector"));
+    keys("BB");
+    debug_tap_row(6);
+    keys("");
+    assert(!strcmp(v.title, "Serial timeline") && strstr(v.lines[8], "TX"));
+    keys("BB");
+    debug_tap_row(7);
+    assert(!strcmp(log_type, "serial-csv") && strstr((char *)log_bytes, "25,TX,41 54 0D 0A"));
+    keys("B");
     unplug = true;
     assert(debug_tick() && !opened);
     keys("");
     assert(strstr(v.lines[9], "Unplugged"));
     keys("A");
-    assert(saved == 8192);
+    assert(!strcmp(log_type, "serial") && saved == 8192);
     for (size_t i = 0; i < saved; ++i)
         assert(log_bytes[i] == (unsigned char)(8191 - i));
     debug_leave();

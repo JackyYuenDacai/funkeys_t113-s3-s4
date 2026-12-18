@@ -110,8 +110,13 @@ static void cross(int x, int y, int size, unsigned rgb)
 
 static void status(void)
 {
-    cross(42, 35, 60, MINT);
-    text(122, 65, 380, "T113Boy", &lv_font_montserrat_48, WHITE, LV_TEXT_ALIGN_LEFT);
+    if (model.low_battery) {
+        box(32, 29, 318, 72, 22, PEACH);
+        text(32, 65, 318, "Save now", &lv_font_montserrat_40, NAVY, LV_TEXT_ALIGN_CENTER);
+    } else {
+        cross(42, 35, 60, MINT);
+        text(122, 65, 380, "T113Boy", &lv_font_montserrat_48, WHITE, LV_TEXT_ALIGN_LEFT);
+    }
 #ifdef WB_PC
     box(370, 40, 174, 50, 22, TILE);
     text(370, 65, 174, "PC DEMO", &lv_font_montserrat_24, SKY, LV_TEXT_ALIGN_CENTER);
@@ -124,11 +129,11 @@ static void status(void)
     text(632,65,124,percent,&lv_font_montserrat_32,WHITE,LV_TEXT_ALIGN_LEFT);
     if (charge >= 0) snprintf(percent, sizeof(percent), "%d%%", charge);
     else strcpy(percent,"--");
-    text(770, 65, 148, percent, &lv_font_montserrat_32, WHITE, LV_TEXT_ALIGN_RIGHT);
+    text(770, 65, 148, percent, &lv_font_montserrat_32, model.low_battery ? PEACH : WHITE, LV_TEXT_ALIGN_RIGHT);
     box(940, 43, 88, 44, 9, WHITE);
     box(1029, 56, 8, 18, 2, WHITE);
     box(944, 47, 80, 36, 6, NAVY);
-    box(949, 52, charge * 70 / 100, 26, 3, charge < 15 ? PEACH : MINT);
+    box(949, 52, charge * 70 / 100, 26, 3, model.low_battery ? PEACH : MINT);
 }
 
 /* Pixel art for the Workbench header, drawn from a handful of primitives. */
@@ -420,6 +425,45 @@ static void game_cards(void)
     }
 }
 
+static void battery_screen(void)
+{
+    const unsigned accent = model.low_battery ? PEACH : MINT;
+    for (int i = 0; i < GAME_ROWS; ++i) {
+        int y = 268 + 104*i;
+        if (!visible(y, 96)) continue;
+        box(28, y, 1024, 94, 24, i ? TILE : 0x0b3444);
+        text(60, y+47, 370, model.lines[i], &lv_font_montserrat_32, i ? FAINT : accent, LV_TEXT_ALIGN_LEFT);
+        if (!i && charge >= 0) {
+            box(380, y+36, 353, 22, 11, NAVY);
+            box(380, y+36, charge*353/100, 22, 11, accent);
+        }
+        text(736, y+47, 280, model.cards[i].detail, &lv_font_montserrat_40,
+             i ? WHITE : accent, LV_TEXT_ALIGN_RIGHT);
+    }
+    for (int i = GAME_ROWS; i < WB_ROWS; ++i)
+        text(32, 1015 + (i-GAME_ROWS)*38, 1016, model.lines[i], &lv_font_montserrat_28,
+             model.low_battery && i > 7 ? PEACH : SKY, LV_TEXT_ALIGN_CENTER);
+}
+
+/* Highlight runs of changed bytes without interpreting terminal input as markup. */
+static void monitor_line(int row, int y, unsigned ink)
+{
+    if (!visible(y, 78)) return;
+    const char *line = model.lines[row];
+    uint64_t mask = model.highlight[row];
+    for (int i = 0; i < 44 && line[i]; ) {
+        int start = i;
+        bool marked = (mask >> i) & 1;
+        do { ++i; } while (i < 44 && line[i] && ((mask >> i) & 1) == marked);
+        char span[45];
+        memcpy(span, line+start, i-start);
+        span[i-start] = 0;
+        int x = 54 + start*22, width = (i-start)*22;
+        if (marked) box(x, y+15, width, 48, 7, GOLD);
+        text(x, y+39, width, span, &mono, marked ? NAVY : ink, LV_TEXT_ALIGN_LEFT);
+    }
+}
+
 static void paint(lv_event_t *ev)
 {
     ctx = lv_event_get_draw_ctx(ev);
@@ -444,6 +488,7 @@ static void paint(lv_event_t *ev)
         lv_draw_img_dsc_init(&desc);
         lv_draw_img(ctx,&desc,&rect,&img);
     } else if (current == PAGE_GAMES || current == PAGE_CONNECTIONS) game_cards();
+    else if (current == PAGE_BATTERY) battery_screen();
     else for (int i = 0; i < WB_ROWS; i++) {
         int y = ROW_Y + 34 + ROW_H * i;
         if (!visible(y, 80)) continue;
@@ -452,7 +497,8 @@ static void paint(lv_event_t *ev)
         if (active) box(28, y, 1024, 78, 19, MINT);
         if (model.lines[i][0] || active)
             box(32, y + 4, 1016, 70, 15, active ? 0x0b3344 : TILE);
-        text(54, y + 39, 972, model.lines[i], current == PAGE_UTILITY ? &lv_font_montserrat_32 : &mono, ink, LV_TEXT_ALIGN_LEFT);
+        if (model.highlight[i]) monitor_line(i, y, ink);
+        else text(54, y + 39, 972, model.lines[i], current == PAGE_UTILITY ? &lv_font_montserrat_32 : &mono, ink, LV_TEXT_ALIGN_LEFT);
     }
     if (has_touch)
         touch_footer();
@@ -476,10 +522,14 @@ void render_view(enum page page, const struct view *v, int battery)
 {
     lv_obj_t *screen = lv_scr_act();
     if (page != current || v->image != model.image || v->volume != model.volume || charge != battery || model.keyboard != v->keyboard ||
+        model.low_battery != v->low_battery ||
         model.number_pad != v->number_pad || memcmp(model.keycaps, v->keycaps, sizeof(v->keycaps)) ||
         strcmp(model.indicator, v->indicator) || strcmp(model.title, v->title) ||
         strcmp(model.subtitle, v->subtitle) || strcmp(model.hint, v->hint)) {
         lv_obj_invalidate(screen);
+    } else if (page == PAGE_BATTERY) {
+        if (memcmp(model.cards, v->cards, sizeof(v->cards)) || memcmp(model.lines, v->lines, sizeof(v->lines)))
+            lv_obj_invalidate(screen);
     } else if (page == PAGE_GAMES || page == PAGE_CONNECTIONS) {
         int cols = key_columns(), pitch = key_pitch();
         for (int i = 0; i < (v->keyboard ? cols * 5 : GAME_ROWS); i++) {
@@ -493,7 +543,8 @@ void render_view(enum page page, const struct view *v, int battery)
         }
     } else {
         for (int i = 0; i < ((page == PAGE_HOME || page == PAGE_UTILITIES) ? 8 : WB_ROWS); i++) {
-            if ((model.selected == i) == (v->selected == i) && !strcmp(model.lines[i], v->lines[i]))
+            if ((model.selected == i) == (v->selected == i) && model.highlight[i] == v->highlight[i] &&
+                !strcmp(model.lines[i], v->lines[i]))
                 continue;
             int y = ROW_Y + 34 + i * ROW_H;
             lv_area_t area = (page == PAGE_HOME || page == PAGE_UTILITIES) ? tile_area(i) : (lv_area_t){28, y, 1051, y + 79};

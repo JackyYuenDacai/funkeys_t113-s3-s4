@@ -16,6 +16,7 @@
 #include <string.h>
 #include "lvgl.h"
 #include "wb.h"
+#include "controller.h"
 
 #if LV_COLOR_DEPTH != 16 || LV_COLOR_16_SWAP || LV_TICK_CUSTOM
 #error The simulator must use the handheld RGB565 and timer configuration
@@ -148,9 +149,12 @@ static void key_down(WPARAM vk, bool repeat)
     }
     if (repeat) return; /* Holding Enter must never confirm another action. */
     switch (vk) {
-    case 'A': case VK_RETURN: wb_key(WB_A); break;
-    case 'B': case VK_BACK: case VK_ESCAPE: wb_key(WB_B); break;
-    case 'S': case VK_SPACE: wb_key(WB_START); break;
+    case 'A': case 'B': case 'X': case 'Y': case 'L': case 'R': case 'M': case 'S':
+        controller_demo_button((char)vk);
+        break;
+    case VK_RETURN: wb_key(WB_A); break;
+    case VK_BACK: case VK_ESCAPE: wb_key(WB_B); break;
+    case VK_SPACE: wb_key(WB_START); break;
     }
 }
 

@@ -86,7 +86,8 @@ static void bluetooth(void)
     open_peer(4); /* Reconnect with the saved bond */
     assert(!connections_keyboard() && !strcmp(show().cards[4].tag,"Connected"));
     connections_tap(4);
-    connections_tap(1);
+    assert(!strcmp(show().cards[3].tag,"--")); /* Peripheral has no Battery1. */
+    connections_tap(4);
     connections_tap(1);
     assert(connections_tick() && !show().cards[4].tag[0]);
 
@@ -98,6 +99,7 @@ static void bluetooth(void)
     assert(!visible("012345"));
     connections_key(WB_START);
     assert(connections_tick() && !strcmp(show().cards[5].tag,"Connected"));
+    assert(strstr(show().cards[5].detail,"0%"));
     open_peer(6);
     assert(visible("001234") && show().selected == 0);
     connections_key(WB_A); /* Cancel by default */
@@ -117,6 +119,49 @@ static void bluetooth(void)
     assert(connection_prompt().kind == PAIR_AUTHORIZE);
     connections_leave();
     assert(connection_prompt().kind == PAIR_NONE);
+}
+
+static void device_settings(void)
+{
+    connections_enter(BLUETOOTH);
+    assert(connections_tick());
+    assert(strstr(show().cards[3].detail, "83%"));
+    connections_tap(3);
+    connections_tap(3); /* Refresh battery. */
+    assert(connections_tick() && !strcmp(show().cards[3].tag, "83%"));
+    connections_tap(2); /* Never enable reconnect for an untrusted device. */
+    assert(strstr(show().hint, "Trust") && !strcmp(show().cards[2].tag, "Off"));
+    connections_tap(1);
+    assert(show().selected == 0 && !strcmp(show().lines[0], "Cancel"));
+    connections_key(WB_A);
+    assert(!strcmp(show().cards[1].tag, "Off"));
+    connections_tap(1);
+    connections_tap(1);
+    assert(connections_tick() && !strcmp(show().cards[1].tag, "Trusted"));
+    assert(!strcmp(show().cards[2].tag, "Off"));
+    connections_tap(2);
+    assert(connections_tick() && !strcmp(show().cards[2].tag, "On"));
+    connections_tap(0); /* Explicit disconnect takes precedence. */
+    assert(connections_tick() && strstr(show().cards[3].detail, "Paused"));
+    connections_leave();
+    connections_maintain(30000);
+    connections_enter(BLUETOOTH);
+    assert(connections_tick() && !strcmp(show().cards[3].tag, "Saved"));
+    connections_tap(0);
+    assert(connections_tick() && !strcmp(show().lines[0], "Turn on"));
+    connections_tap(0);
+    assert(connections_tick());
+    connections_leave();
+    connections_maintain(60000);
+    connections_enter(BLUETOOTH);
+    assert(connections_tick() && !strcmp(show().cards[3].tag, "Connected"));
+    assert(!strcmp(show().cards[5].tag, "Saved")); /* Untrusted peer stays disconnected. */
+    connections_tap(3);
+    connections_tap(1);
+    connections_tap(1);
+    assert(connections_tick() && !strcmp(show().cards[1].tag, "Off"));
+    assert(!strcmp(show().cards[2].tag, "Off")); /* Removing trust clears the opt-in. */
+    connections_leave();
 }
 
 int main(void)
@@ -145,6 +190,7 @@ int main(void)
     assert(connections_tick() && !show().cards[3].tag[0]);
     connections_leave();
     bluetooth();
+    device_settings();
     connections_enter(USB_STORAGE);
     assert(connections_tick());
     connections_tap(0);

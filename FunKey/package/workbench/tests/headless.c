@@ -53,7 +53,6 @@ int wb_serial_read(void *p, size_t n) { (void)p; (void)n; assert(0); return -1; 
 int wb_serial_write(const void *p, size_t n) { (void)p; (void)n; assert(0); return -1; }
 void wb_serial_close(void) { assert(0); }
 const char *wb_serial_error(void) { return "Unavailable"; }
-int wb_battery(void) { return 78; }
 const char *wb_library_directory(void) { return NULL; }
 int wb_play(const struct wb_emulator *emu, const char *rom, char *err, size_t n)
 {

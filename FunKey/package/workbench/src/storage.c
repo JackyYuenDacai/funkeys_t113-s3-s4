@@ -15,6 +15,7 @@
 #define WB_MOUNT "/mnt"
 #endif
 #define GAMES_FLAG "games-first"
+#define CONTROLS_FILE "controls-v1"
 #define DIR_FLAGS (O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW)
 #define NEW_FILE (O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC)
 
@@ -85,12 +86,79 @@ int wb_games_first(bool enabled)
     return rc;
 }
 
+static bool settings_name(const char *name)
+{
+    return name && (!strcmp(name, "serial-presets-v1") || !strcmp(name, "controllers-v1")
+                    || !strcmp(name, CONTROLS_FILE));
+}
+
+int wb_settings_read(const char *name, void *buf, size_t size)
+{
+    if (!settings_name(name) || !buf || !size) return -EINVAL;
+    int dir = storage(false, false);
+    if (dir < 0) return dir;
+    int fd = openat(dir, name, O_RDONLY|O_NONBLOCK|O_CLOEXEC|O_NOFOLLOW);
+    int rc = fd < 0 ? -errno : 0;
+    close(dir);
+    if (rc) return rc;
+    struct stat st;
+    if (fstat(fd, &st)) rc = -errno;
+    else if (!S_ISREG(st.st_mode) || (uintmax_t)st.st_size != size) rc = -EINVAL;
+    size_t offset = 0;
+    while (!rc && offset < size) {
+        ssize_t n = read(fd, (char *)buf + offset, size - offset);
+        if (n < 0 && errno == EINTR) continue;
+        if (n <= 0) rc = n ? -errno : -EIO;
+        else offset += n;
+    }
+    close(fd);
+    return rc;
+}
+
+static int write_all(int fd, const char *data, size_t len)
+{
+    int rc = 0;
+    while (len) {
+        ssize_t n = write(fd, data, len);
+        if (n < 0 && errno == EINTR) continue;
+        if (n <= 0) { rc = n ? -errno : -EIO; break; }
+        data += n;
+        len -= n;
+    }
+    if (!rc && fsync(fd)) rc = -errno;
+    if (close(fd) && !rc) rc = -errno;
+    return rc;
+}
+
+/* Never truncate a live profile. Pin the SD directory until the rename is durable. */
+int wb_settings_write(const char *name, const void *data, size_t size)
+{
+    if (!settings_name(name) || !data || !size) return -EINVAL;
+    int dir = storage(false, true);
+    if (dir < 0) return dir;
+    char tmp[64];
+    int fd = -1;
+    for (int i = 0; i < 16; i++) {
+        snprintf(tmp, sizeof(tmp), ".%s-%ld-%d.tmp", name, (long)getpid(), i);
+        fd = openat(dir, tmp, NEW_FILE, 0644);
+        if (fd >= 0 || errno != EEXIST) break;
+    }
+    int rc = fd < 0 ? -errno : write_all(fd, data, size);
+    if (!rc && renameat(dir, tmp, dir, name)) rc = -errno;
+    if (rc && fd >= 0) unlinkat(dir, tmp, 0);
+    if (!rc && fsync(dir)) rc = -errno;
+    close(dir);
+    return rc;
+}
+
 int wb_save_log(const char *prefix, const char *data, size_t len)
 {
     if (!prefix || !data || !len) return -EINVAL;
     const char *suffix;
     if (!strcmp(prefix, "can")) suffix = "can.txt";
     else if (!strcmp(prefix, "serial")) suffix = "serial.bin";
+    else if (!strcmp(prefix, "can-csv")) suffix = "can.csv";
+    else if (!strcmp(prefix, "serial-csv")) suffix = "serial.csv";
     else return -EINVAL;
 
     int dir = storage(true, true);
@@ -111,18 +179,7 @@ int wb_save_log(const char *prefix, const char *data, size_t len)
     if (fd < 0) {
         rc = -errno;
     } else {
-        while (len) {
-            ssize_t n = write(fd, data, len);
-            if (n < 0 && errno == EINTR) continue;
-            if (n <= 0) {
-                rc = n ? -errno : -EIO;
-                break;
-            }
-            data += n;
-            len -= (size_t)n;
-        }
-        if (!rc && fsync(fd)) rc = -errno;
-        if (close(fd) && !rc) rc = -errno;
+        rc = write_all(fd, data, len);
         if (rc) unlinkat(dir, name, 0);
         else if (fsync(dir)) rc = -errno;
     }
@@ -137,7 +194,8 @@ static bool is_log(const char *name)
             if (name[i] != '-') return false;
         } else if (name[i] < '0' || name[i] > '9') return false;
     }
-    return !strcmp(name + 20, "can.txt") || !strcmp(name + 20, "serial.bin");
+    return !strcmp(name + 20, "can.txt") || !strcmp(name + 20, "serial.bin")
+        || !strcmp(name + 20, "can.csv") || !strcmp(name + 20, "serial.csv");
 }
 
 /* Retain only the newest cap names even on a card with many captures. */
@@ -178,7 +236,8 @@ int wb_logs(char lines[][WB_COLS], int cap)
 int wb_read_log(const char *name, char lines[][WB_COLS], int cap)
 {
     if (!name || !is_log(name)) return -EINVAL;
-    bool serial = name[20] == 's';
+    bool serial = !strcmp(name + 20, "serial.bin");
+    bool csv = strstr(name + 20, ".csv") != NULL;
     int dir = storage(true, false);
     if (dir < 0) return dir;
     int fd = openat(dir, name, O_RDONLY | O_NONBLOCK | O_CLOEXEC | O_NOFOLLOW);
@@ -204,13 +263,17 @@ int wb_read_log(const char *name, char lines[][WB_COLS], int cap)
             for (size_t i = 0; i < count; i++)
                 pos += snprintf(lines[n] + pos, WB_COLS - pos, " %02X", bytes[i]);
         } else {
-            char row[WB_COLS];
+            char row[128];
             if (!fgets(row, sizeof(row), f)) break;
             row[strcspn(row, "\r\n")] = '\0';
             for (char *p = row; *p; p++)
                 if (*p < ' ' || *p > '~') *p = '.';
             /* Drop the hours, as in the live monitor, to fit an eight-byte frame. */
-            const char *text = strlen(row) > 44 && row[2] == ':' ? row + 3 : row;
+            const char *text = !csv && strlen(row) > 44 && row[2] == ':' ? row + 3 : row;
+            while (csv && strlen(text) > 44 && n + 1 < cap) {
+                snprintf(lines[n++], WB_COLS, "%.44s", text);
+                text += 44;
+            }
             snprintf(lines[n], WB_COLS, "%.44s", text);
         }
         n++;
@@ -220,35 +283,7 @@ int wb_read_log(const char *name, char lines[][WB_COLS], int cap)
     return n;
 }
 
-int wb_battery(void)
-{
-    DIR *dir = opendir("/sys/class/power_supply");
-    if (!dir) return -1;
-    int percent = -1;
-    struct dirent *entry;
-    while ((entry = readdir(dir))) {
-        if (entry->d_name[0] == '.') continue;
-        char path[320], type[32];
-        snprintf(path, sizeof(path), "/sys/class/power_supply/%s/type", entry->d_name);
-        FILE *f = fopen(path, "r");
-        if (!f) continue;
-        bool battery = fscanf(f, "%31s", type) == 1 && !strcmp(type, "Battery");
-        fclose(f);
-        if (!battery) continue;
-        snprintf(path, sizeof(path), "/sys/class/power_supply/%s/capacity", entry->d_name);
-        f = fopen(path, "r");
-        if (!f) continue;
-        int value;
-        if (fscanf(f, "%d", &value) == 1 && value >= 0 && value <= 100) percent = value;
-        fclose(f);
-        if (percent >= 0) break;
-    }
-    closedir(dir);
-    return percent;
-}
-
 #include "controls.h"
-#define CONTROLS_FILE "controls-v1"
 
 /* One digit per field. Reject incomplete writes, extra bytes and unknown
  * action IDs. The shared SD partition can be edited by the USB host. */
@@ -290,23 +325,8 @@ int controls_load(struct controls *c)
 int controls_save(const struct controls *c)
 {
     if (!valid_controls(c)) return -EINVAL;
-    int dir = storage(false, true);
-    if (dir < 0) return dir;
-    char data[10], tmp[48];
+    char data[10];
     snprintf(data, sizeof(data), "%d%d%d%d%d%d%d%d\n", c->enabled,
              c->binding[0],c->binding[1],c->binding[2],c->binding[3],c->move,c->open,c->level);
-    snprintf(tmp, sizeof(tmp), ".controls-%ld.tmp", (long)getpid());
-    int fd = openat(dir, tmp, NEW_FILE, 0644);
-    int rc = 0;
-    if (fd < 0) rc = -errno;
-    else {
-        if (write(fd, data, 9) != 9) rc = -EIO;
-        if (!rc && fsync(fd)) rc = -errno;
-        if (close(fd) && !rc) rc = -errno;
-        if (!rc && renameat(dir, tmp, dir, CONTROLS_FILE)) rc = -errno;
-        if (rc) unlinkat(dir, tmp, 0);
-        else if (fsync(dir)) rc = -errno;
-    }
-    close(dir);
-    return rc;
+    return wb_settings_write(CONTROLS_FILE, data, 9);
 }

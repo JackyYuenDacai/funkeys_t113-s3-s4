@@ -3,6 +3,8 @@
 #include "render.h"
 #include "games.h"
 #include "connections.h"
+#include "battery.h"
+#include "controller.h"
 #include "utilities.h"
 #include "preferences.h"
 #include <time.h>
@@ -27,7 +29,8 @@ static const char *const titles[] = {
     [PAGE_COLORS] = "Color bars", [PAGE_BUTTONS] = "Button test", [PAGE_LOG_VIEW] = "Log preview",
     [PAGE_CONNECTIONS] = "Connections", [PAGE_UTILITIES] = "Utilities",
     [PAGE_UTILITY] = "Utility", [PAGE_GESTURES] = "System gestures",
-    [PAGE_SOUNDS] = "Sound effects", [PAGE_QUICK] = "System Menu"
+    [PAGE_SOUNDS] = "Sound effects", [PAGE_QUICK] = "System Menu",
+    [PAGE_BATTERY] = "Battery", [PAGE_CONTROLLER] = "Controllers"
 };
 static const enum page tools[] = {
     PAGE_CAN, PAGE_SERIAL, PAGE_I2C, PAGE_GPIO, PAGE_LOGS,
@@ -37,6 +40,7 @@ static const char *const buttons[] = {"Up", "Down", "Left", "Right", "A", "B", "
 static bool has_touch;
 static struct {
     enum page page;
+    enum page battery_origin;
     bool done, from_tools, games_first, dirty;
     int utility, volume;
     bool quick, overlay, legacy, native;
@@ -50,7 +54,16 @@ static struct {
     char rows[(WB_SERIAL_BYTES + WB_BYTES_PER_ROW - 1) / WB_BYTES_PER_ROW][WB_COLS];
 } state;
 
-enum { SETTINGS_ROWS = 7, QUICK_ROWS = 7 };
+enum { BATTERY_ROW = 7, CONTROLLER_ROW = 8, SETTINGS_ROWS = 9, QUICK_ROWS = 7 };
+
+uint32_t wb_millis(void) { return lv_tick_get(); }
+
+static void update_battery(void)
+{
+    state.last_power = lv_tick_get();
+    if (battery_tick() || state.battery != battery_level()) state.dirty = true;
+    state.battery = battery_level();
+}
 
 static void cue(int tone)
 {
@@ -79,6 +92,8 @@ static void load_rows(void)
 
 static void enter(enum page page)
 {
+    if (page == PAGE_BATTERY) state.battery_origin = state.page;
+    if (state.page == PAGE_CONTROLLER) controller_leave();
     if (debug_page())
         debug_leave();
     if (state.page == PAGE_GAMES)
@@ -90,6 +105,12 @@ static void enter(enum page page)
     state.message[0] = 0;
     state.row = state.count = 0;
     switch (page) {
+    case PAGE_BATTERY:
+        update_battery();
+        break;
+    case PAGE_CONTROLLER:
+        controller_enter();
+        break;
     case PAGE_UTILITY:
         utility_open((enum utility)state.utility);
         break;
@@ -134,6 +155,8 @@ static void make_view(struct view *v)
         return;
     }
     switch (state.page) {
+    case PAGE_BATTERY: battery_view(v); break;
+    case PAGE_CONTROLLER: controller_view(v); break;
     case PAGE_UTILITY:
         utility_view(v);
         break;
@@ -167,8 +190,10 @@ static void make_view(struct view *v)
         SET(v->lines[4], "USB mass storage");
         SET(v->lines[5], "System gestures");
         SET(v->lines[6], "Sound effects");
-        SET(v->lines[7], "Hold Start or touch at boot to open");
-        SET(v->lines[8], "t113boy-startup once from Classic mode.");
+        SET(v->lines[BATTERY_ROW], "Battery dashboard");
+        SET(v->lines[CONTROLLER_ROW], "Controller manager");
+        if (state.row < 2)
+            SET(v->hint, "Hold Start or touch at boot for Startup");
         SET(v->lines[9], "%.44s", state.message);
         v->selected = state.row;
         break;
@@ -239,6 +264,10 @@ static void refresh(void)
         SET(v.lines[9], "%s", state.quick_message);
         SET(v.hint, "D-pad Move       A Select       B Resume");
     } else make_view(&v);
+    v.low_battery = battery_low();
+    if (v.low_battery && state.quick && !state.confirm_exit)
+        SET(v.subtitle, "%s battery (%d%%)   Save now and connect power",
+            state.battery <= 8 ? "Critical" : "Low", state.battery);
     render_view(state.quick ? PAGE_QUICK : state.page, &v, state.battery);
     state.dirty = false;
     state.last_draw = lv_tick_get();
@@ -311,11 +340,13 @@ static void quick_key(enum key key)
 void wb_init(void)
 {
     memset(&state, 0, sizeof(state));
-    state.battery = wb_battery();
+    controller_init();
+    battery_init();
+    state.battery = battery_level();
+    state.last_power = lv_tick_get();
 #ifdef WB_PC
     state.volume = 50;
 #else
-    if (state.battery < 0) state.battery = board_battery();
     state.volume = wb_volume();
 #endif
     preferences_load();
@@ -343,6 +374,7 @@ void wb_play_selected(void)
         state.from_tools = false;
         enter(PAGE_HOME);
     }
+    update_battery();
     preferences_load();
     time_t after = time(NULL);
     if (after > before && after - before < 7 * 86400) utility_played(after - before);
@@ -359,6 +391,7 @@ static void game_action(enum game_action action)
 void wb_shutdown(void)
 {
     sound_stop();
+    if (state.page == PAGE_CONTROLLER) controller_leave();
     if (state.page == PAGE_UTILITY) utility_close();
     if (state.page == PAGE_CONNECTIONS) connections_leave();
     if (state.page == PAGE_GAMES)
@@ -400,6 +433,19 @@ void wb_key(enum key key)
     if (state.quick) {
         quick_key(key);
         if (key == WB_A && state.quick_row <= 4) cue(preferences.move);
+    } else if (state.page == PAGE_BATTERY) {
+        if (key == WB_B) {
+            enter(state.battery_origin);
+            if (state.page == PAGE_SETTINGS) state.row = BATTERY_ROW;
+        } else {
+            battery_key(key);
+            state.battery = battery_level();
+        }
+    } else if (state.page == PAGE_CONTROLLER) {
+        if (controller_key(key)) {
+            enter(PAGE_SETTINGS);
+            state.row = CONTROLLER_ROW;
+        }
     } else if (state.page == PAGE_GESTURES || state.page == PAGE_SOUNDS) {
         int count = preference_rows(state.page);
         if (key == WB_B) {
@@ -483,7 +529,11 @@ void wb_key(enum key key)
             enter(tools[state.tool]);
         }
     } else if (state.page == PAGE_SETTINGS) {
-        if (key == WB_A && state.row >= 5) {
+        if (key == WB_A && state.row == BATTERY_ROW) {
+            enter(PAGE_BATTERY);
+        } else if (key == WB_A && state.row == CONTROLLER_ROW) {
+            enter(PAGE_CONTROLLER);
+        } else if (key == WB_A && state.row >= 5) {
             preferences_load();
             enter(state.row == 5 ? PAGE_GESTURES : PAGE_SOUNDS);
         } else if (key == WB_A && state.row >= 2) {
@@ -523,6 +573,11 @@ void wb_tap(int x, int y)
         return;
     }
     if (state.page == PAGE_HOME || state.page == PAGE_UTILITIES) {
+        if (x >= 770 && x < 1060 && y >= 15 && y < 112) {
+            enter(PAGE_BATTERY);
+            refresh();
+            return;
+        }
         if (state.page == PAGE_UTILITIES && y >= 1140 && x >= 800) { wb_key(WB_B); return; }
         int tile = render_tile_at(x, y);
         if (tile >= 0) {
@@ -560,7 +615,13 @@ void wb_tap(int x, int y)
     }
     int row = render_row_at(x, y);
     if (row < 0) return;
-    if (state.page == PAGE_UTILITY) {
+    if (state.page == PAGE_CONTROLLER) {
+        cue(preferences.open);
+        controller_tap(row);
+        refresh();
+    } else if (state.page == PAGE_BATTERY) {
+        wb_key(WB_A);
+    } else if (state.page == PAGE_UTILITY) {
         cue(preferences.open);
         utility_tap(row);
         refresh();
@@ -588,21 +649,17 @@ void wb_tap(int x, int y)
 
 void wb_tick(void)
 {
+    if (!state.overlay && state.page != PAGE_CONNECTIONS) connections_maintain(lv_tick_get());
+    if (state.page == PAGE_CONTROLLER && !state.quick && controller_tick()) state.dirty = true;
     if ((state.page == PAGE_CONNECTIONS && connections_tick()) ||
         (state.page == PAGE_UTILITY && utility_tick())) refresh();
     if (debug_page() && debug_tick()) state.dirty = true;
     if (lv_tick_elaps(state.last_power) >= 5000) {
-        state.last_power = lv_tick_get();
-        int level = wb_battery();
+        update_battery();
 #ifndef WB_PC
-        if (level < 0) level = board_battery();
         int volume = wb_volume();
         if (state.volume != volume) { state.volume = volume; state.dirty = true; }
 #endif
-        if (state.battery != level) {
-            state.battery = level;
-            state.dirty = true;
-        }
     }
     /* Drain the ports each pass, but repaint streaming data at most 10 Hz. */
     if (state.dirty && lv_tick_elaps(state.last_draw) >= 100)

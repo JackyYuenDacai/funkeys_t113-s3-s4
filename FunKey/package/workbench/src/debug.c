@@ -2,6 +2,8 @@
 #include "wb.h"
 #include "wb_can.h"
 #include "wb_serial.h"
+#include "analyzer.h"
+#include "terminal.h"
 
 #include <errno.h>
 #include <stdio.h>
@@ -11,14 +13,15 @@
 #define COUNT(a) ((int)(sizeof(a) / sizeof((a)[0])))
 #define SET(dst, ...) snprintf((dst), sizeof(dst), __VA_ARGS__)
 
-enum screen { SETUP, START_CAN, LIVE, MENU, FILTER, TX, CONFIRM_TX };
+enum screen { SETUP, START_CAN, LIVE, MENU, FILTER, TX, CONFIRM_TX, ANALYZER, TERMINAL };
 enum { PORTS = 16, FRAMES = 256, BYTES = WB_SERIAL_BYTES, ROWS = WB_ROWS - 2 };
 static const unsigned bitrates[] = { 125000, 250000, 500000, 1000000 };
 static const unsigned bauds[] = { 9600, 19200, 38400, 57600, 115200, 230400 };
 
 static struct {
-    bool can, connected, paused, hex;
+    bool can, connected, paused, hex, preset;
     enum screen screen;
+    uint32_t opened, last_rate;
     int port, count, speed, fd, row, filter, scroll;
     struct wb_serial_port serial[PORTS];
     struct wb_can_link links[PORTS];
@@ -29,7 +32,7 @@ static struct {
     int used, head;
     unsigned long long total;
     union {
-        char frame[FRAMES][48];
+        struct wb_can_frame frame[FRAMES];
         unsigned char byte[BYTES];
     } ring;
 } d;
@@ -118,6 +121,9 @@ static void connect_port(void)
     }
     d.connected = true;
     d.paused = false;
+    d.opened = wb_millis();
+    if (d.can) analyzer_reset();
+    else terminal_reset();
     d.filter = -1;
     d.scroll = d.head = d.used = 0;
     d.total = 0;
@@ -159,21 +165,33 @@ bool debug_tick(void)
 
     /* Drain while paused so resuming never replays a stale driver queue.
      * Bound work per pass to keep keys responsive on busy buses. */
+    uint32_t now = wb_millis();
     bool changed = false;
+    if (d.screen == ANALYZER && now - d.last_rate >= 200) {
+        d.last_rate = now;
+        changed = true;
+    }
     for (int n = 0; n < (d.can ? 256 : 4); n++) {
         int rc;
         if (d.can) {
             struct wb_can_frame f;
             rc = wb_can_read(d.fd, &f);
             if (rc > 0 && !d.paused) {
-                SET(d.ring.frame[d.head], "%-12.12s %8.8s %.23s", f.time, f.ident, f.bytes);
+                d.ring.frame[d.head] = f;
                 advance(1, FRAMES);
+                if (analyzer_push(&f, now)) {
+                    d.paused = true;
+                    d.scroll = 0;
+                    d.screen = LIVE;
+                    SET(d.notice, "Triggered on %.8s   A Resume   B Menu", f.ident);
+                }
                 changed = true;
             }
         } else {
             unsigned char data[512];
             rc = wb_serial_read(data, sizeof(data));
             if (rc > 0 && !d.paused) {
+                terminal_log(false, data, (size_t)rc, now - d.opened);
                 int first = rc < BYTES - d.head ? rc : BYTES - d.head;
                 memcpy(d.ring.byte + d.head, data, first);
                 memcpy(d.ring.byte, data + first, rc - first);
@@ -190,12 +208,12 @@ bool debug_tick(void)
         if (!rc)
             break;
     }
-    return changed && d.screen == LIVE;
+    return changed && (d.screen == LIVE || d.screen == ANALYZER || d.screen == TERMINAL);
 }
 
-static const char *frame_at(int n)
+static const struct wb_can_frame *frame_at(int n)
 {
-    return d.ring.frame[wrap(d.head - d.used + n, FRAMES)];
+    return &d.ring.frame[wrap(d.head - d.used + n, FRAMES)];
 }
 
 static unsigned char byte_at(int n)
@@ -203,29 +221,35 @@ static unsigned char byte_at(int n)
     return d.ring.byte[wrap(d.head - d.used + n, BYTES)];
 }
 
-static void save(void)
+static void save(bool csv)
 {
-    static char data[FRAMES * sizeof(d.ring.frame[0])];
-    _Static_assert(sizeof(data) >= BYTES, "serial capture must fit");
-    if (!d.used) {
-        SET(d.notice, "Capture is empty");
-        return;
-    }
+    static char data[TERMINAL_EXPORT_CAP];
+    _Static_assert(sizeof(data) >= (FRAMES + 1) * 96 && sizeof(data) >= BYTES, "capture must fit");
     size_t len = 0;
-    for (int i = 0; i < d.used; i++) {
-        if (d.can) {
-            const char *s = frame_at(i);
-            size_t k = strlen(s);
-            memcpy(data + len, s, k);
-            len += k;
-            data[len++] = '\n';
-        } else {
-            data[len++] = (char)byte_at(i);
+    if (d.can && d.used) {
+        for (int i = csv ? -1 : 0; i < d.used; ++i) {
+            const struct wb_can_frame *f = i < 0 ? NULL : frame_at(i);
+            size_t avail = sizeof(data) - len;
+            int n = csv ? analyzer_csv(f, data + len, avail) :
+                snprintf(data + len, avail, "%-12.12s %8.8s %.23s\n", f->time, f->ident, f->bytes);
+            if (n <= 0 || (size_t)n >= avail) {
+                SET(d.notice, "Could not format capture");
+                return;
+            }
+            len += n;
         }
+    } else if (!d.can && csv) {
+        len = terminal_export(data, sizeof(data));
+    } else if (!d.can) {
+        for (int i = 0; i < d.used; i++) data[len++] = (char)byte_at(i);
     }
-    int rc = wb_save_log(d.can ? "can" : "serial", data, len);
+    if (!len) { SET(d.notice, "Capture is empty"); return; }
+    const char *format = d.can ? (csv ? "can-csv" : "can") : (csv ? "serial-csv" : "serial");
+    int rc = wb_save_log(format, data, len);
     if (rc < 0)
         SET(d.notice, "Save: %s", strerror(-rc));
+    else if (csv)
+        SET(d.notice, "CSV saved in Logs   %u bytes", (unsigned)len);
     else
         SET(d.notice, "Saved last %d %s", d.used, d.can ? "frames" : "bytes");
 }
@@ -261,8 +285,18 @@ static void change_mode(void)
     }
 }
 
+/* Save and Disconnect stay two and one steps above Return on both monitors. */
+static int menu_rows(void) { return d.can ? 9 : 10; }
+
 static void menu_action(void)
 {
+    if (d.row == menu_rows() - 1) { debug_leave(); setup(); return; }
+    if (d.row == menu_rows() - 2) { save(false); return; }
+    if (d.row == menu_rows() - 3) { save(true); return; }
+    if (!d.connected && (d.row == 1 || d.row == 3 || (d.can ? d.row == 2 || d.row == 5 : d.row == 4))) {
+        SET(d.notice, "Open the port first");
+        return;
+    }
     switch (d.row) {
     case 0: d.screen = LIVE; break;
     case 1: toggle_pause(); break;
@@ -274,15 +308,35 @@ static void menu_action(void)
             SET(d.notice, "Resume capture before sending");
         } else {
             d.screen = TX;
+            d.preset = false;
             d.cursor = 0;
             memset(d.tx, 0, sizeof(d.tx));
         }
         break;
-    case 4: save(); break;
+    case 4:
     case 5:
-        debug_leave();
-        setup();
+    case 6:
+        if (d.can) {
+            analyzer_open(d.row == 5);
+            d.screen = ANALYZER;
+        } else if (d.row == 4 && d.paused) {
+            SET(d.notice, "Resume capture before sending");
+        } else {
+            terminal_open(d.row == 4 ? TERMINAL_PRESETS : d.row == 5 ? TERMINAL_DECODE : TERMINAL_LOG);
+            d.screen = TERMINAL;
+        }
         break;
+    }
+}
+
+static void terminal_action(int bytes)
+{
+    if (bytes < 0) d.screen = LIVE;
+    else if (bytes > 0 && bytes <= (int)sizeof(d.tx)) {
+        d.cursor = 2 * bytes - 1;
+        d.row = 0;
+        d.preset = true;
+        d.screen = CONFIRM_TX;
     }
 }
 
@@ -295,6 +349,8 @@ static void send_bytes(void)
         SET(d.notice, "TX: %s", wb_serial_error());
         debug_leave();
     } else {
+        if (written > 0 && written <= want)
+            terminal_log(true, d.tx, (size_t)written, wb_millis() - d.opened);
         SET(d.notice, "TX: %d of %d bytes written", written, want);
     }
 }
@@ -329,8 +385,10 @@ static void edit_hex(enum key k, int step)
 void debug_tap_row(int row)
 {
     if (row < 0) return;
+    if (d.screen == TERMINAL) { terminal_action(terminal_tap(row, d.tx)); return; }
+    if (d.screen == ANALYZER) { if (analyzer_tap(row)) d.screen = LIVE; return; }
     if ((d.screen == SETUP && row < (d.used ? 5 : 4)) ||
-        (d.screen == MENU && row < 6)) {
+        (d.screen == MENU && row < menu_rows())) {
         d.row = row;
         debug_key(WB_A);
     } else if ((d.screen == START_CAN || d.screen == CONFIRM_TX) && (row == 4 || row == 5)) {
@@ -346,6 +404,12 @@ void debug_key(enum key k)
     bool horizontal = k == WB_LEFT || k == WB_RIGHT;
     d.notice[0] = '\0';
     switch (d.screen) {
+    case ANALYZER:
+        if (analyzer_key(k)) d.screen = LIVE;
+        break;
+    case TERMINAL:
+        terminal_action(terminal_key(k, d.tx));
+        break;
     case SETUP:
         if (k == WB_B) {
             wb_home();
@@ -369,7 +433,7 @@ void debug_key(enum key k)
         if (vertical || horizontal)
             d.row ^= 1;
         else if (k == WB_B || (k == WB_A && !d.row)) {
-            d.screen = d.screen == START_CAN ? SETUP : TX;
+            d.screen = d.screen == START_CAN ? SETUP : d.preset ? TERMINAL : TX;
             d.row = 2;
         } else if (k == WB_A) {
             if (d.screen == START_CAN)
@@ -380,7 +444,7 @@ void debug_key(enum key k)
         break;
     case LIVE:
         if (k == WB_B || k == WB_START) {
-            if (d.connected) {
+            if (d.connected || k == WB_START) {
                 d.screen = MENU;
                 d.row = 0;
             } else {
@@ -390,7 +454,7 @@ void debug_key(enum key k)
             if (d.connected)
                 toggle_pause();
             else
-                save();
+                save(false);
         } else if (vertical && (d.paused || !d.connected)) {
             d.scroll -= step;
             if (d.scroll < 0)
@@ -403,7 +467,7 @@ void debug_key(enum key k)
         if (k == WB_B || k == WB_START)
             d.screen = LIVE;
         else if (vertical)
-            d.row = wrap(d.row + step, 6);
+            d.row = wrap(d.row + step, menu_rows());
         else if (k == WB_A)
             menu_action();
         break;
@@ -494,8 +558,10 @@ static void live_view(struct view *v)
     int first = limit - d.scroll;
     if (d.can) {
         SET(v->lines[0], "TIME            ID DATA");
-        for (int i = 0; i < ROWS && first + i < rows; i++)
-            SET(v->lines[i + 1], "%s", frame_at(first + i) + 3);
+        for (int i = 0; i < ROWS && first + i < rows; i++) {
+            const struct wb_can_frame *f = frame_at(first + i);
+            SET(v->lines[i + 1], "%-9.9s %8.8s %.23s", f->time + 3, f->ident, f->bytes);
+        }
     } else if (d.hex) {
         SET(v->lines[0], "OFFSET    HEX");
         for (int i = 0; i < ROWS && first + i < rows; i++) {
@@ -523,7 +589,8 @@ static void live_view(struct view *v)
         if (d.can && d.filter >= 0)
             SET(id, " ID %X", (unsigned)d.filter);
         SET(v->lines[9], "RX %llu  Last %d %s%s", d.total, d.used, d.can ? "frames" : "bytes", id);
-        SET(v->hint, "A Pause    B Menu    < > %s", d.can ? "Filter" : d.hex ? "ASCII" : "Hex");
+        SET(v->hint, "A Pause    B Menu    < > %s%s", d.can ? "Filter" : d.hex ? "ASCII" : "Hex",
+            d.can && analyzer_armed() ? "    Trigger armed" : "");
     }
 }
 
@@ -550,6 +617,8 @@ void debug_view(struct view *v)
     SET(v->title, "%s Debug", d.can ? "CAN" : "Serial");
     SET(v->subtitle, "%s", d.session);
     switch (d.screen) {
+    case ANALYZER: analyzer_view(v, wb_millis()); break;
+    case TERMINAL: terminal_view(v); break;
     case SETUP: setup_view(v); break;
     case LIVE: live_view(v); break;
     case START_CAN:
@@ -559,12 +628,19 @@ void debug_view(struct view *v)
         SET(v->lines[1], "%s capture", d.paused ? "Resume" : "Pause");
         SET(v->lines[2], "%s", d.can ? "Filter by CAN ID" : d.hex ? "Show ASCII" : "Show hex");
         SET(v->lines[3], "%s", d.can ? "Clear ID filter" : "Send hex bytes");
-        SET(v->lines[4], "Save %s log", d.can ? "CAN" : "raw RX");
-        SET(v->lines[5], "Disconnect");
-        SET(v->lines[7], "Keeps the last %s.", d.can ? "256 frames" : "8192 bytes");
-        SET(v->lines[8], "Pausing discards incoming data.");
+        if (d.can) {
+            SET(v->lines[4], "CAN activity and rates");
+            SET(v->lines[5], "Capture trigger    %s", analyzer_armed() ? "Armed" : "Off");
+        } else {
+            SET(v->lines[4], "Command presets");
+            SET(v->lines[5], "Decode bytes");
+            SET(v->lines[6], "Timestamped RX / TX");
+        }
+        SET(v->lines[menu_rows()-3], "Export %s CSV", d.can ? "CAN" : "RX / TX");
+        SET(v->lines[menu_rows()-2], "Save %s log", d.can ? "CAN" : "raw RX");
+        SET(v->lines[menu_rows()-1], "%s", d.connected ? "Disconnect" : "Port setup");
         v->selected = d.row;
-        SET(v->hint, "A Select    B Return");
+        SET(v->hint, "%s", *d.notice ? d.notice : "A Select    B Return");
         break;
     case FILTER:
     case TX:
@@ -584,6 +660,6 @@ void debug_view(struct view *v)
         SET(v->hint, "A %s    B Cancel", d.can ? "Apply" : "Review");
         break;
     }
-    if (d.notice[0])
+    if (d.notice[0] && d.screen != MENU)
         SET(v->lines[9], "%.44s", d.notice);
 }

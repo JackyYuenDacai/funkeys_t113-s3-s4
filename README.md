@@ -6,6 +6,9 @@ provides CAN and serial monitors, GPIO and I2C inspection, saved captures
 and display diagnostics. Select **Games** to browse ROMs, choose emulators
 or return to the original launcher. A [Windows simulator](FunKey/package/workbench/README.md#windows-simulator)
 lets you try the same controls with sample data.
+The [Startup guide](FunKey/package/workbench/README.md) covers verified save
+backups and restoration, battery warnings, controller profiles, Bluetooth
+trust and reconnection, and the CAN and serial analysis tools.
 
 ## Wi-Fi and Bluetooth on the T113 MIPI board
 

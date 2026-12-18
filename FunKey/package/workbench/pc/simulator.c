@@ -1,6 +1,9 @@
 #include "games.h"
 #include "lvgl.h"
 #include "shelf.h"
+#include "battery.h"
+#include "controller.h"
+#include "utilities.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -46,6 +49,72 @@ static int find_title(const struct view *view, const char *title)
     return -1;
 }
 
+/* The CLI exercises the same hit testing, controller and LVGL drawing paths
+ * as the device. It does not open a desktop window or touch real ports. */
+static void tap(int x, int y)
+{
+    wb_tap(x, y);
+    lv_tick_inc(160);
+    wb_tick();
+    lv_refr_now(NULL);
+}
+
+static int check_tools(void)
+{
+    struct view v = {0};
+    tap(980, 65); /* Battery shortcut from Home */
+    step(WB_RIGHT);
+    step(WB_RIGHT);
+    if (battery_level() != 15 || !battery_low()) return 20;
+    step(WB_LEFT);
+    step(WB_LEFT);
+    if (battery_level() != 78 || battery_low()) return 21;
+    step(WB_B);
+    tap(780, 1030); /* Settings */
+    tap(170, 303+8*86); /* Controllers */
+    tap(170, 303+5*86); /* Calibration */
+    controller_view(&v);
+    if (!strstr(v.title, "Calibrate")) return 22;
+    step(WB_B); step(WB_B); step(WB_B);
+    tap(755, 866); /* Utilities */
+    tap(170, 370); /* Save manager */
+    tap(170, 303);
+    v = (struct view){0};
+    utility_view(&v);
+    if (!strstr(v.lines[9], "backed up and verified")) return 23;
+    step(WB_A);
+    v = (struct view){0};
+    utility_view(&v);
+    if (!strstr(v.lines[0], ".dss")) return 24;
+    step(WB_B); step(WB_B); step(WB_B);
+    tap(780, 420); /* Serial */
+    step(WB_A); step(WB_B);
+    tap(160, 303+6*86); /* Timeline */
+    v = (struct view){0};
+    debug_view(&v);
+    if (strcmp(v.title, "Serial timeline") || !strstr(v.lines[1], "RX")) return 25;
+    step(WB_B); step(WB_B);
+    tap(160, 303+7*86); /* Export */
+    tap(160, 303+9*86); /* Disconnect */
+    step(WB_B);
+    tap(210, 420); /* CAN */
+    step(WB_A); step(WB_B);
+    tap(160, 303+4*86); /* CAN activity */
+    v = (struct view){0};
+    debug_view(&v);
+    if (strcmp(v.title, "CAN activity") || !v.highlight[1]) return 26;
+    step(WB_B); step(WB_B);
+    tap(160, 303+6*86);
+    tap(160, 303+8*86);
+    step(WB_B);
+    char names[2][WB_COLS], lines[4][WB_COLS];
+    if (wb_logs(names, 2) != 2 || !strstr(names[0], "can.csv") ||
+        !strstr(names[1], "serial.csv")) return 27;
+    if (wb_read_log(names[0], lines, 4) < 2 || !strstr(lines[0], "time,id")) return 28;
+    if (wb_read_log(names[1], lines, 4) < 2 || !strstr(lines[0], "elapsed_ms")) return 29;
+    return 0;
+}
+
 /* CLI regression path, no window, real devices, preferences or child processes. */
 int pc_self_test(void)
 {
@@ -63,10 +132,12 @@ int pc_self_test(void)
     if (!lv_disp_drv_register(&driver)) return 2;
     wb_enable_touch();
     wb_init();
+    int tools = check_tools();
+    if (tools) return tools;
     step(WB_A); step(WB_A); /* CAN setup and simulated capture */
     step(WB_B); step(WB_UP); step(WB_UP); step(WB_A);
     char logs[2][WB_COLS];
-    if (wb_logs(logs, 2) != 1) return 3;
+    if (wb_logs(logs, 2) != 2 || !strstr(logs[0], "can.txt")) return 3;
     step(WB_DOWN); step(WB_A); step(WB_B);
     wb_tap(210, 1030); /* Games */
     struct view v = {0};

@@ -24,6 +24,7 @@
 #include "system_menu.h"
 #include "overlay.h"
 #include "gamepad.h"
+#include "controller.h"
 #include <sys/wait.h>
 
 #if LV_COLOR_DEPTH != 16 || LV_COLOR_16_SWAP || LV_TICK_CUSTOM
@@ -265,6 +266,53 @@ static void touch_event(const struct input_event *e)
 static struct gamepad pads[MAX_INPUTS];
 static bool is_pad[MAX_INPUTS];
 
+/* The PMHID's button 1 is labelled A. Preserve the original Startup defaults
+ * and the external controller's South / East layout. */
+static enum controller_button button_for(int fd, int index)
+{
+    static const enum controller_button layout[PAD_COUNT] = {
+        [PAD_A]=CTRL_A, [PAD_B]=CTRL_B, [PAD_X]=CTRL_X, [PAD_Y]=CTRL_Y,
+        [PAD_L]=CTRL_L, [PAD_R]=CTRL_R, [PAD_L2]=CTRL_L2, [PAD_R2]=CTRL_R2,
+        [PAD_START]=CTRL_START, [PAD_MENU]=CTRL_MENU, [PAD_SELECT]=CTRL_SELECT
+    };
+    if (fd == pmhid_fd && index == PAD_A) return CTRL_B;
+    if (fd == pmhid_fd && index == PAD_B) return CTRL_A;
+    return layout[index];
+}
+
+static void attach_pad(int fd, struct gamepad *pad)
+{
+    bool onboard = fd == pmhid_fd;
+    char name[128] = {0}, uniq[128] = {0};
+    struct input_id id = {0};
+    ioctl(fd, EVIOCGNAME(sizeof(name)-1), name);
+    ioctl(fd, EVIOCGUNIQ(sizeof(uniq)-1), uniq);
+    ioctl(fd, EVIOCGID, &id);
+    /* Prefer the device unique ID where present. Identical USB devices
+     * without a serial number share one model profile. */
+    uint32_t hash = 2166136261u;
+    const unsigned char *fields[] = {(unsigned char *)&id, (unsigned char *)name,
+                                     (unsigned char *)uniq};
+    size_t lengths[] = {sizeof(id), sizeof(name), sizeof(uniq)};
+    for (int i = 0; i < 3; ++i)
+        for (size_t j = 0; j < lengths[i]; ++j)
+            hash = (hash ^ fields[i][j]) * 16777619u;
+    unsigned char keys[(KEY_CNT+7)/8] = {0};
+    unsigned available = (1u << CTRL_A) | (1u << CTRL_B);
+    ioctl(fd, EVIOCGBIT(EV_KEY, sizeof(keys)), keys);
+    for (int i = PAD_A; i < PAD_COUNT; ++i)
+        if (has(keys, pad_codes[i])) available |= 1u << button_for(fd, i);
+    bool stick = onboard ? !access("/dev/pmhid-67-joy_x", R_OK) &&
+                            !access("/dev/pmhid-67-joy_y", R_OK) :
+        pad->axis[0].maximum > pad->axis[0].minimum &&
+        pad->axis[1].maximum > pad->axis[1].minimum;
+    controller_attach(fd, hash, onboard ? "T113Boy" : (*name ? name : "Gamepad"),
+                      available, onboard, stick);
+    if (!onboard && stick)
+        for (int i = 0; i < 2; ++i)
+            controller_axis(fd, i, pad_normalize(&pad->axis[i], pad->axis[i].value));
+}
+
 static int scan_inputs(struct pollfd *inputs, int n)
 {
     DIR *dir = opendir("/dev/input");
@@ -283,7 +331,11 @@ static int scan_inputs(struct pollfd *inputs, int n)
         if (fd < 0)
             continue;
         bool accepted = touchscreen(fd) || controller(fd);
-        is_pad[n] = fd != touch_fd && fd != pmhid_fd && pad_probe(fd, &pads[n]);
+        if (fd == pmhid_fd) {
+            pads[n] = (struct gamepad){0};
+            is_pad[n] = accepted;
+        } else is_pad[n] = fd != touch_fd && pad_probe(fd, &pads[n]);
+        if (is_pad[n]) attach_pad(fd, &pads[n]);
         if (accepted || is_pad[n])
             inputs[n++] = (struct pollfd){.fd = fd, .events = POLLIN};
         else {
@@ -303,7 +355,7 @@ static bool held_start(int fd)
 
 /* /etc/fkgpiod.conf maps the pad to U/D/L/R, A/B, S and Q. Also accept
  * physical keyboards and gamepads, without taking exclusive input access. */
-static void dispatch(const struct input_event *e, bool pmhid)
+static void dispatch(const struct input_event *e)
 {
     if (e->type == EV_ABS && e->value != 0) {
         if (e->code == ABS_HAT0X) wb_key(e->value < 0 ? WB_LEFT : WB_RIGHT);
@@ -319,29 +371,64 @@ static void dispatch(const struct input_event *e, bool pmhid)
     case KEY_R: case KEY_RIGHT: case BTN_DPAD_RIGHT: wb_key(WB_RIGHT); return;
     }
     if (e->value != 1) return; /* Never auto-repeat actions. */
-    /* Match the T113BOY PMHID indices used by GMenu2X and PicoArch. */
-    if (pmhid) {
-        if (e->code == BTN_B || e->code == BTN_THUMB) { wb_key(WB_A); return; }
-        if (e->code == BTN_A || e->code == BTN_TRIGGER) { wb_key(WB_B); return; }
-    }
     switch (e->code) {
     case KEY_A: case KEY_ENTER: case BTN_A:     wb_key(WB_A); break;
     case KEY_B: case KEY_BACKSPACE: case BTN_B: wb_key(WB_B); break;
     case KEY_S: case BTN_START:                 wb_key(WB_START); break;
+    case BTN_MODE:                              wb_system_menu(); break;
     case KEY_Q: case KEY_ESC:                   interrupted = 1; break;
     }
 }
 
-static void dispatch_pad(struct gamepad *pad, const struct input_event *e)
+static void dispatch_buttons(int fd, unsigned down)
+{
+    static const enum key keys[] = {WB_UP, WB_DOWN, WB_LEFT, WB_RIGHT};
+    for (int i = PAD_UP; i <= PAD_RIGHT; i++)
+        if (down & (1u << i)) wb_key(keys[i]);
+    for (int i = PAD_A; i < PAD_COUNT; i++)
+        if (down & (1u << i)) controller_button_down(fd, button_for(fd, i));
+}
+
+static void dispatch_pad(int fd, struct gamepad *pad, struct input_event e)
 {
     unsigned before = pad_held(pad);
-    pad_event(pad, e);
-    unsigned down = pad_held(pad) & ~before;
-    static const enum key keys[] = {WB_UP, WB_DOWN, WB_LEFT, WB_RIGHT, WB_A, WB_B};
-    for (int i = PAD_UP; i <= PAD_B; i++)
-        if (down & (1u << i)) wb_key(keys[i]);
-    if (down & (1u << PAD_START)) wb_key(WB_START);
-    if (down & (1u << PAD_MENU)) wb_system_menu();
+    if (fd == pmhid_fd && e.type == EV_KEY) {
+        if (e.code == BTN_TRIGGER) e.code = BTN_A;
+        if (e.code == BTN_THUMB) e.code = BTN_B;
+    }
+    if (!pad->dropped && e.type == EV_ABS && (e.code == ABS_X || e.code == ABS_Y)) {
+        if (fd == pmhid_fd) return; /* Fixed SDL compatibility axes. */
+        int axis = e.code == ABS_Y;
+        int value = pad_normalize(&pad->axis[axis], e.value);
+        pad_stick(pad, axis, controller_axis(fd, axis, value));
+    } else pad_event(pad, &e);
+    dispatch_buttons(fd, pad_held(pad) & ~before);
+}
+
+/* Read the optional STM32 stick only while calibrating or after the user
+ * demonstrated movement on both axes. Never turn missing data into input. */
+static bool raw_axis(const char *path, int *value)
+{
+    FILE *f = fopen(path, "r");
+    if (!f) return false;
+    bool ok = fscanf(f, "%d", value) == 1 && *value >= 0 && *value <= 65535;
+    fclose(f);
+    return ok;
+}
+
+static void onboard_stick(struct gamepad *pad)
+{
+    int x, y;
+    if (pad->dropped || !controller_needs_raw(pmhid_fd) ||
+        !raw_axis("/dev/pmhid-67-joy_x", &x) || !raw_axis("/dev/pmhid-67-joy_y", &y)) {
+        controller_raw_lost(pmhid_fd);
+        pad->stick = 0;
+        return;
+    }
+    unsigned before = pad_held(pad);
+    pad_stick(pad, 0, controller_axis(pmhid_fd, 0, x));
+    pad_stick(pad, 1, controller_axis(pmhid_fd, 1, y));
+    dispatch_buttons(pmhid_fd, pad_held(pad) & ~before);
 }
 
 static bool read_input(struct pollfd *p, int slot)
@@ -355,15 +442,15 @@ static bool read_input(struct pollfd *p, int slot)
     size_t count = (size_t)bytes / sizeof(events[0]);
     for (size_t i = 0; i < count && !interrupted && !wb_done() && !wb_play_pending(); ++i) {
         if (p->fd == touch_fd) touch_event(&events[i]);
-        else if (is_pad[slot]) dispatch_pad(&pads[slot], &events[i]);
-        else dispatch(&events[i], p->fd == pmhid_fd);
+        else if (is_pad[slot]) dispatch_pad(p->fd, &pads[slot], events[i]);
+        else dispatch(&events[i]);
     }
     return true;
 }
 
 static int run(struct pollfd *inputs, int *count)
 {
-    uint32_t last = 0;
+    uint32_t last = 0, last_stick = 0;
     int watch = inotify_init1(IN_NONBLOCK | IN_CLOEXEC);
     if (watch >= 0 && inotify_add_watch(watch, "/dev/input", IN_CREATE | IN_MOVED_TO | IN_ATTRIB) < 0) {
         close(watch);
@@ -385,6 +472,11 @@ static int run(struct pollfd *inputs, int *count)
         uint32_t now = (uint32_t)ts.tv_sec * 1000u + (uint32_t)ts.tv_nsec / 1000000u;
         if (last) lv_tick_inc(now - last);
         last = now;
+        if (pmhid_fd >= 0 && now - last_stick >= 50) {
+            last_stick = now;
+            for (int i = 0; i < *count; ++i)
+                if (inputs[i].fd == pmhid_fd) onboard_stick(&pads[i]);
+        }
         wb_tick();
         uint32_t delay = lv_timer_handler();
         /* Bound the idle wait for nonblocking serial and CAN reads. */
@@ -401,6 +493,7 @@ static int run(struct pollfd *inputs, int *count)
         }
         for (int i = *count - 1; i >= 0 && !interrupted && !wb_done() && !wb_play_pending(); --i) {
             if (!read_input(&inputs[i], i)) {
+                if (is_pad[i]) controller_detach(inputs[i].fd);
                 if (inputs[i].fd == pmhid_fd) pmhid_fd = -1;
                 if (inputs[i].fd == touch_fd) {
                     touch_fd = -1;
@@ -428,8 +521,10 @@ fail:
 
 static void release_inputs(struct pollfd *inputs, int count)
 {
-    for (int i = 0; i < count; i++)
+    for (int i = 0; i < count; i++) {
+        if (is_pad[i]) controller_detach(inputs[i].fd);
         if (inputs[i].fd >= 0) close(inputs[i].fd);
+    }
     pmhid_fd = touch_fd = -1;
     memset(&touch, 0, sizeof(touch));
 }

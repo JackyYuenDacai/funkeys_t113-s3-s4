@@ -45,6 +45,16 @@ int main(void)
     assert(wb_logs(names, 4) == 0);
     assert(wb_read_log(names[0], rows, 4) == -ELOOP);
     assert(!unlinkat(logs, names[0], 0));
+    const char csv[] = "elapsed_ms,dir,hex,text\n35,TX,41,|A\n";
+    assert(!wb_save_log("serial-csv", csv, sizeof(csv)-1));
+    assert(!wb_save_log("can-csv", csv, sizeof(csv)-1));
+    assert(wb_logs(names, 4) == 2);
+    for (int i = 0; i < 2; ++i) {
+        assert(strstr(names[i], ".csv"));
+        assert(wb_read_log(names[i], rows, 4) == 2);
+        assert(!strcmp(rows[0], "elapsed_ms,dir,hex,text") && !strcmp(rows[1], "35,TX,41,|A"));
+        assert(!unlinkat(logs, names[i], 0));
+    }
     close(logs);
     struct controls a, b;
     assert(!controls_load(&a) && a.enabled && a.binding[SWIPE_DOWN] == SYSTEM_MENU);
@@ -58,6 +68,18 @@ int main(void)
     a.level = 6;
     assert(controls_save(&a) == -EINVAL);
     int settings = storage(false, false);
+    char tmp[sizeof(bytes)];
+    assert(wb_settings_write("../bad", bytes, sizeof(bytes)) == -EINVAL);
+    assert(!wb_settings_write("controllers-v1", bytes, sizeof(bytes)));
+    assert(!wb_settings_read("controllers-v1", tmp, sizeof(tmp)));
+    assert(!memcmp(bytes, tmp, sizeof(bytes)));
+    assert(wb_settings_read("controllers-v1", tmp, sizeof(tmp)-1) == -EINVAL);
+    assert(!unlinkat(settings, "controllers-v1", 0));
+    assert(!symlinkat("/dev/null", settings, "serial-presets-v1"));
+    assert(wb_settings_read("serial-presets-v1", tmp, sizeof(tmp)) == -ELOOP);
+    assert(!wb_settings_write("serial-presets-v1", bytes, sizeof(bytes)));
+    assert(!wb_settings_read("serial-presets-v1", tmp, sizeof(tmp)));
+    assert(!unlinkat(settings, "serial-presets-v1", 0));
     int fd = openat(settings, CONTROLS_FILE, O_WRONLY | O_TRUNC);
     assert(fd >= 0 && write(fd, "19000000\n", 9) == 9 && !close(fd));
     assert(controls_load(&b) == -EINVAL && !b.enabled);

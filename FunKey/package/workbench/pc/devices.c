@@ -3,6 +3,7 @@
 #include "wb.h"
 #include "wb_can.h"
 #include "wb_serial.h"
+#include "terminal.h"
 #include "lvgl.h"
 
 #include <errno.h>
@@ -169,7 +170,7 @@ static struct capture {
     char name[WB_COLS];
     bool binary;
     size_t size;
-    unsigned char bytes[256 * 48];
+    unsigned char bytes[TERMINAL_EXPORT_CAP];
 } logs[LOGS];
 static unsigned saved;
 
@@ -177,11 +178,12 @@ int wb_save_log(const char *prefix, const char *data, size_t len)
 {
     if (!prefix || !data || !len) return -EINVAL;
     bool binary = !strcmp(prefix, "serial");
-    if (!binary && strcmp(prefix, "can")) return -EINVAL;
+    const char *suffix = binary ? "serial.bin" : !strcmp(prefix, "can") ? "can.txt" :
+        !strcmp(prefix, "can-csv") ? "can.csv" : !strcmp(prefix, "serial-csv") ? "serial.csv" : NULL;
+    if (!suffix) return -EINVAL;
     if (len > (binary ? WB_SERIAL_BYTES : sizeof(logs[0].bytes))) return -EFBIG;
     struct capture *c = &logs[saved % LOGS];
-    snprintf(c->name, sizeof(c->name), "demo-%04u-%s", ++saved,
-             binary ? "serial.bin" : "can.txt");
+    snprintf(c->name, sizeof(c->name), "demo-%04u-%s", ++saved, suffix);
     c->binary = binary;
     c->size = len;
     memcpy(c->bytes, data, len);
@@ -216,7 +218,14 @@ int wb_read_log(const char *name, char lines[][WB_COLS], int cap)
         } else {
             size_t start = pos;
             while (pos < c->size && c->bytes[pos] != '\n') pos++;
-            if (pos - start > 44 && c->bytes[start + 2] == ':') start += 3;
+            bool csv = strstr(c->name, ".csv") != NULL;
+            if (!csv && pos - start > 44 && c->bytes[start + 2] == ':') start += 3;
+            while (csv && pos - start > 44 && count < cap) {
+                memcpy(row, c->bytes + start, 44);
+                row[44] = 0;
+                row = lines[count++];
+                start += 44;
+            }
             size_t n = pos - start > 44 ? 44 : pos - start;
             memcpy(row, c->bytes + start, n);
             row[n] = 0;
@@ -229,7 +238,6 @@ int wb_read_log(const char *name, char lines[][WB_COLS], int cap)
 static bool games_first;
 int wb_games_first(bool enabled) { games_first = enabled; return 0; }
 bool wb_games_enabled(void) { return games_first; }
-int wb_battery(void) { return 78; }
 
 int wb_inspect(enum page page, char lines[][WB_COLS], int cap)
 {

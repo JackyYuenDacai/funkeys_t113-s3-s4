@@ -29,8 +29,9 @@ boot continues to the existing launcher. Menu or Esc also exits.
 ## Handheld controls
 
 The home screen shows the saved system volume and battery percentage.
-The battery gauge checks Linux power supplies, then the T113Boy PMHID
-device or its unbound STM32 on I²C bus 0. A missing reading shows dashes.
+The battery gauge reads the T113Boy PMHID device or its unbound STM32 on
+I²C bus 0, with Linux power supplies as a fallback. Missing readings show
+dashes. A connected controller's battery is separate.
 The original `funkey-workbench` path remains available for boot scripts.
 
 Open **Settings** to choose the startup screen or manage connections.
@@ -56,8 +57,18 @@ Open **Settings** to choose the startup screen or manage connections.
     displayed code on that keyboard and press Enter.
   - BlueZ saves successful bonds. Choose **Connect** to reconnect or
     **Forget** to remove the bond. Startup restores the previous pairing
-    mode after each attempt. It handles pairing initiated from this menu
-    and does not automatically mark devices as trusted.
+    mode after each attempt.
+  - Select a saved device and confirm **Trust device** only for a peripheral
+    you recognize. Trust allows the device to request connections.
+    Turn on **Auto reconnect** separately to have Startup retry every
+    30 seconds while outside connection settings. Startup skips blocked
+    devices, and never initiates new pairing in the background.
+  - **Disconnect** pauses automatic retries until you choose **Connect**,
+    cycle the adapter or restart Startup. Removing trust or forgetting the
+    device clears its reconnect preference. The opt-in list lives in
+    `/etc/bluetooth/t113boy-reconnect.conf`.
+  - **Peripheral battery** refreshes readings from BlueZ Battery1. A dash
+    means the connected device has no available reading. Zero is shown as 0%.
 - **USB mass storage** shares the SD data partition through the FunKey
   OTG gadget. Connect a data cable, select Share SD data, and finish all
   transfers on the computer. Eject the disk there before selecting Reclaim
@@ -71,6 +82,31 @@ Open **Settings** to choose the startup screen or manage connections.
   navigation and opening. Tap a preview to replay it. Effects start at
   60% and follow master volume. Setting the effects level to zero mutes
   both without changing game audio.
+- **Battery dashboard** shows charge, voltage, signed current and power,
+  health and remaining and full capacity. Tap the battery in Home or
+  Utilities for a shortcut. Values refresh every five seconds or with A.
+  The STM32 display assumes mV, mA, mW and mAh for its raw gauge words.
+  Confirm these scales on your board before relying on absolute readings.
+- **Controller manager** lets you select a pad and use Left or Right to
+  remap Confirm, Back, Start and System Menu. Assigning an occupied button
+  swaps the two bindings. The onboard Menu button opens the System Menu.
+  The D-pad stays fixed. The editor always accepts the default buttons.
+  **Calibrate stick** records the released center, left, right, up, down
+  and a final released center. Press A at each position. A board without
+  usable stick data cannot complete calibration. Choose **Save and apply**
+  to keep changes, or B to discard. **Restore defaults** also requires Save.
+  Up to 12 profiles are stored in `/mnt/FunKey/workbench/controllers-v1`.
+  Identical pads without distinct device IDs may share a profile. Mappings
+  apply to Startup and its overlay. Emulators retain their own controls.
+
+### Low battery during play
+
+While discharging, the header warns at 15% or below. For recognized games
+the gesture service requests the supervised System Menu once at 15% and
+again at 8%. Save in the emulator and connect power. The reminder itself
+does not write a game save. Charging or recovery above the warning thresholds
+rearms reminders. Missing gauge data suppresses alerts. The STM32 driver's
+existing shutdown policy still applies.
 
 The **System Menu** in T113Boy offers Resume, volume and picture brightness
 controls, Settings and Home. B resumes the previous screen. Brightness
@@ -127,7 +163,7 @@ Open **Utilities** for the following tools.
 
 | Tool | Use |
 | --- | --- |
-| Save backup | Copy common save and state files to a new folder under `/mnt/Save backups` on the same card. Copy this folder to another disk for protection against card failure. |
+| Save manager | Create verified snapshots, browse saved files and restore a selected file with an Undo copy. |
 | Files | Browse SD folders and check file sizes without modifying files. |
 | ROM scan | Count matching files across the 16 systems. A multi-track game can contribute several files. |
 | Storage | Check free space and open the USB sharing controls. |
@@ -136,8 +172,25 @@ Open **Utilities** for the following tools.
 | Boot mode | Open Settings to choose the startup screen. |
 | Diagnostics | Open All Tools, also available with Start from home. |
 
-The Windows simulator uses mock connections and does not operate the
-host's radios or removable media. SD utilities run on the handheld.
+### Back up and restore saves
+
+1. Close the game, open **Utilities → Save manager** and choose **Create
+   verified backup**. Startup copies recognized saves and states, including
+   DraStic `.dsv` and `.dss` files, into `/mnt/Save backups`. It reads back
+   the files and checks SHA-256 before publishing the snapshot. Keep the
+   card inserted. Allow room for copies on the same SD card.
+2. Select a Session or Undo snapshot. Startup checks the manifest and all
+   listed files before showing the contents. Start repeats verification.
+   Older snapshots without checksums are available for manual recovery
+   only. Keep a separate copy on another disk in case the card fails.
+3. Choose one file and check its SD-relative path. Cancel is selected by
+   default. Select **Restore file** and press A. Startup verifies the
+   snapshot again, backs up any existing destination as an Undo snapshot,
+   and checks the replacement before renaming it into place.
+4. To revert, open the selected Undo snapshot and restore its file.
+
+The index allows 4,096 saves, 16 subdirectory levels and 1 MiB of combined
+path names. The manager rejects unsafe paths and does not follow symlinks.
 
 ## ROMs and emulators
 
@@ -214,6 +267,14 @@ Try **Settings → Bluetooth → Scan** with the simulated **Legacy PIN speaker*
 (`0042`) or **Passkey sensor** (`012345`). These codes work only in the
 simulator. The list also includes a code comparison, a keyboard that
 simulates typing the displayed code and a pairing authorization request.
+Select a saved device to try trust and reconnect. The **Passkey sensor**
+reports 0%, while the **Legacy PIN speaker** has no battery reading.
+
+**Save manager** includes both valid and damaged example snapshots.
+Simulated saves, profiles, serial presets and logs stay in memory. Use
+Left and Right in **Battery dashboard** to try charging, low battery and
+missing readings. Arrow keys simulate stick movement during calibration.
+The simulator never connects to host radios, serial adapters or CAN buses.
 
 | Control | PC input |
 | --- | --- |
@@ -221,6 +282,8 @@ simulates typing the displayed code and a pairing authorization request.
 | Select | Enter, A or a click |
 | Back | Escape, Backspace or B |
 | Start | Space or S |
+| System Menu | M |
+| Remappable controller buttons | A, B, S, M, X, Y, L and R |
 
 Try **Games → Browse ROMs → Game Boy Advance → Alpine Run → Choose emulator**.
 Switch between native gpSP and PicoArch, then select Play. Nintendo DS
@@ -248,7 +311,7 @@ to test the complete selection and mock launch flow without opening a window.
 | Serial Debug | Select an available port and 8N1 baud rate. Toggle ASCII and hex. Review a short hex command before sending. |
 | I2C Tools | List kernel-registered buses, devices, addresses and drivers without probing the bus. |
 | GPIO | Inspect line names, directions and reported owners without requesting or driving pins. AL means active low. A missing owner does not establish that a pin is safe to use. |
-| Logs | Browse text CAN captures and binary serial captures. The serial preview displays bytes in hex. |
+| Logs | Browse CAN text, raw serial captures and both CSV formats. The binary preview displays bytes in hex. |
 | All Tools | Includes boot framebuffer details, recent DISP2 kernel messages, system information, color bars and button testing. |
 
 In either debug tool, move up or down to choose a field. Left and right
@@ -277,6 +340,43 @@ editor or switches the serial display format.
   bus can overrun a bounded capture. Check the system clock before using
   timestamps to correlate data across boots.
 
+### CAN analyzer
+
+In the monitor press B and open **CAN activity and rates**. Each row shows
+an ID, frames in the last second and the latest payload. Changed bytes
+flash gold for 600 ms. The summary distinguishes standard and extended
+frames and tracks the first 128 IDs. Arrow keys select or page through IDs.
+
+Select a row to prefill the **Capture trigger** or open it directly from
+the menu. Choose 11-bit or 29-bit format, enter an ID and optionally choose
+a data byte, value and mask. The masked bits must match. Choose **Arm
+trigger** and resume if paused. The first match freezes capture with the
+matching frame included. A resumes. The trigger fires once. An active
+receive filter also limits which frames reach the trigger.
+
+**Export CAN CSV** writes the last 256 frames with local time, ID, format,
+remote request flag, length and data columns. The analyzer stays passive.
+
+### Serial terminal
+
+- **Command presets** offers CR+LF, AT, ATI and PING plus four editable
+  slots. Left or Right opens a custom slot editor. A saves the bytes
+  through the cursor. Presets are stored in
+  `/mnt/FunKey/workbench/serial-presets-v1`. Choosing a preset opens the
+  same cancel-first confirmation as manual hex transmission.
+- **Decode bytes** inspects a stable snapshot in hexadecimal, binary,
+  ASCII and signed and unsigned 8-, 16- and 32-bit forms. Move the cursor
+  with the arrows, press A to switch byte order, or Start to switch
+  between received and transmitted data.
+- **Timestamped RX / TX** shows elapsed milliseconds from opening the port.
+  A freezes the view while the capture continues. Arrows scroll the
+  snapshot. **Export RX / TX CSV** saves the latest 512 blocks of up to
+  eight bytes each. Each block uses the time its read or write completed.
+  Raw RX capture remains available independently.
+
+Both CSV exports are under `/mnt/FunKey/workbench/logs/`. Open **Logs**
+to preview them or use USB storage to copy them to a computer.
+
 ## Build and verify
 
 The FunKey defconfig enables `BR2_PACKAGE_WORKBENCH`. For a fresh Linux
@@ -290,8 +390,9 @@ To run the isolated tests from the repository root with CMake 3.13 or newer,
 use the following commands. The tests use a memory flush callback and
 mocked ports. Linux also runs storage, pseudo-terminal, display parser and
 SocketCAN tests. The latter skips socket filter checks if unavailable.
-With GIO development files, pkg-config and dbus-daemon installed on Linux,
-CTest also runs the BlueZ pairing agent against a private test bus.
+With GIO development files and pkg-config, Linux also tests save integrity
+and Bluetooth device preferences. With dbus-daemon installed, CTest runs
+the BlueZ pairing agent against a private test bus.
 
 ```sh
 cmake -S FunKey/package/workbench -B /tmp/funkey-wb -DWB_HOST_TEST=ON

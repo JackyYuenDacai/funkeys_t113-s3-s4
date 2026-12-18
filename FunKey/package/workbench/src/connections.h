@@ -4,7 +4,8 @@
 #include "wb.h"
 
 enum service { WIFI, BLUETOOTH, USB_STORAGE };
-enum operation { STATUS, POWER, SCAN, JOIN, DROP_LINK, FORGET, SHARE, RECLAIM };
+enum operation { STATUS, POWER, SCAN, JOIN, DROP_LINK, FORGET, SHARE, RECLAIM,
+                 TRUST_DEVICE, AUTO_RECONNECT };
 enum security { OPEN, PSK, UNSUPPORTED };
 
 /* Only display/compare prompts carry a code. Entered secrets travel back
@@ -29,6 +30,9 @@ struct peer {
     int network, signal;
     enum security security;
     bool connected, saved;
+    bool trusted, blocked, auto_connect, auto_paused;
+    bool battery_valid;
+    uint8_t battery;
 };
 struct connections {
     enum service service;
@@ -49,6 +53,13 @@ struct request {
 void connection_start(const struct request *request);
 bool connection_poll(struct connections *out);
 void connection_finish(void);
+/* Called from the launcher outside Settings. Never starts a pairing request. */
+void connections_maintain(uint32_t now);
+static inline bool should_reconnect(const struct peer *p)
+{
+    return p->saved && p->trusted && p->auto_connect && !p->connected &&
+           !p->blocked && !p->auto_paused;
+}
 void connections_enter(enum service service);
 bool connections_tick(void);
 bool connections_key(enum key key);

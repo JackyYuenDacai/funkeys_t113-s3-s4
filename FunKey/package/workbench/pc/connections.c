@@ -44,7 +44,13 @@ static void change_link(const struct request *r)
     for (int i=0; i<current->count; i++) {
         struct peer *p = &current->peers[i];
         if (strcmp(p->address, r->target.address)) continue;
-        if (current->service == BLUETOOTH && r->op == JOIN && !p->saved && devices[i].kind != PAIR_NONE) {
+        if (r->op == TRUST_DEVICE && p->saved) {
+            p->trusted = r->enable;
+            if (!p->trusted) p->auto_connect = p->auto_paused = false;
+        } else if (r->op == AUTO_RECONNECT && p->saved && p->trusted) {
+            p->auto_connect = r->enable;
+            p->auto_paused = false;
+        } else if (current->service == BLUETOOTH && r->op == JOIN && !p->saved && devices[i].kind != PAIR_NONE) {
             pairing = i;
             polls = 0;
             sequence++;
@@ -52,11 +58,23 @@ static void change_link(const struct request *r)
             prompt = (struct pair_prompt){.id=sequence, .kind=devices[i].kind};
             if (prompt.kind == PAIR_DISPLAY || prompt.kind == PAIR_COMPARE)
                 snprintf(prompt.code, sizeof(prompt.code), "%s", devices[i].code);
-        } else {
+        } else if (r->op == JOIN || r->op == DROP_LINK || r->op == FORGET) {
             p->connected = r->op == JOIN;
             p->saved = r->op != FORGET;
+            p->auto_paused = r->op == DROP_LINK && p->auto_connect;
+            if (r->op == FORGET) p->trusted = p->auto_connect = false;
         }
         return;
+    }
+}
+
+void connections_maintain(uint32_t now)
+{
+    (void)now;
+    struct connections *bt = &demo[BLUETOOTH];
+    if (bt->powered) {
+        for (int i = 0; i < bt->count; ++i)
+            if (should_reconnect(&bt->peers[i])) bt->peers[i].connected = true;
     }
 }
 
@@ -72,10 +90,15 @@ void connection_start(const struct request *r)
     } else {
         if (r->op == POWER) off[r->service] = !r->enable;
         current->powered = !off[r->service];
-        if (!current->powered)
-            for (int i=0; i<current->count; i++) current->peers[i].connected = false;
+        if (!current->powered) {
+            for (int i=0; i<current->count; i++) {
+                current->peers[i].connected = false;
+                current->peers[i].auto_paused = false;
+            }
+        }
         if (r->op == SCAN) scan();
-        if (r->op == JOIN || r->op == DROP_LINK || r->op == FORGET) change_link(r);
+        if (r->op == JOIN || r->op == DROP_LINK || r->op == FORGET ||
+            r->op == TRUST_DEVICE || r->op == AUTO_RECONNECT) change_link(r);
     }
     snprintf(current->status, sizeof(current->status), "Simulation only");
 }
@@ -112,5 +135,12 @@ bool connection_poll(struct connections *out)
     }
     if (prompt.id) return false;
     *out = *current;
+    if (out->service == BLUETOOTH) {
+        for (int i = 0; i < out->count; ++i) {
+            struct peer *p = &out->peers[i];
+            p->battery_valid = p->connected && i != 1;
+            p->battery = i == 2 ? 0 : 83;
+        }
+    }
     return true;
 }

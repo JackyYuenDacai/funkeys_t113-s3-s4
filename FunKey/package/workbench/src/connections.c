@@ -4,8 +4,10 @@
 
 #define SET(dst, ...) snprintf(dst, sizeof(dst), __VA_ARGS__)
 static struct connections data;
-static enum { LIST, DETAILS, PASSWORD, CONFIRM } screen;
+static enum { LIST, DETAILS, PASSWORD, CONFIRM, TRUST_PROMPT } screen;
 static int selected, peer, layout;
+static int return_row;
+static char return_address[18];
 static bool busy, pairing;
 static struct pair_prompt prompt;
 static char password[64];
@@ -26,6 +28,13 @@ static void run(enum operation op)
 {
     struct request r = {.service=data.service, .op=op, .enable=!data.powered};
     if (screen != LIST) r.target = data.peers[peer];
+    return_address[0] = 0;
+    if (op == TRUST_DEVICE || op == AUTO_RECONNECT || (op == STATUS && screen == DETAILS)) {
+        SET(return_address, "%s", r.target.address);
+        return_row = op == TRUST_DEVICE ? 1 : selected;
+        if (op == TRUST_DEVICE) r.enable = !r.target.trusted;
+        if (op == AUTO_RECONNECT) r.enable = !r.target.auto_connect;
+    }
     pairing = r.service == BLUETOOTH && op == JOIN && !r.target.saved;
     memcpy(r.password, password, sizeof(password));
     connection_start(&r);
@@ -37,7 +46,8 @@ static void run(enum operation op)
     selected = 0;
     const char *messages[] = {"Checking status...", "Changing power...", "Scanning...",
         data.service == WIFI ? "Joining network..." : "Connecting device...",
-        "Disconnecting...", "Forgetting...", "Sharing SD data...", "Remounting SD data..."};
+        "Disconnecting...", "Forgetting...", "Sharing SD data...", "Remounting SD data...",
+        "Updating device trust...", "Updating auto reconnect..."};
     SET(data.message, "%s", messages[op]);
 }
 
@@ -70,6 +80,15 @@ bool connections_tick(void)
         data.message[0] = 0;
     } else return false;
     selected = layout = 0;
+    if (!busy && return_address[0] && data.service == BLUETOOTH && data.powered) {
+        for (int i = 0; i < data.count; ++i) {
+            if (!data.peers[i].saved || strcmp(data.peers[i].address, return_address)) continue;
+            peer = i;
+            screen = DETAILS;
+            selected = return_row;
+            break;
+        }
+    }
     erase();
     return true;
 }
@@ -84,8 +103,8 @@ static int rows(void)
     if (code_entry()) return 40;
     if (prompt.id) return prompt.kind == PAIR_DISPLAY ? 1 : 2;
     if (screen == PASSWORD) return 40;
-    if (screen == CONFIRM) return 2;
-    if (screen == DETAILS) return data.peers[peer].saved ? 2 : 1;
+    if (screen == CONFIRM || screen == TRUST_PROMPT) return 2;
+    if (screen == DETAILS) return !data.peers[peer].saved ? 1 : data.service == BLUETOOTH ? 5 : 2;
     if (data.service == USB_STORAGE) return 2;
     return data.powered ? 3 + data.count : 2;
 }
@@ -139,8 +158,8 @@ static void activate(void)
         }
         return;
     }
-    if (screen == CONFIRM) {
-        if (selected) run(FORGET);
+    if (screen == CONFIRM || screen == TRUST_PROMPT) {
+        if (selected) run(screen == CONFIRM ? FORGET : TRUST_DEVICE);
         else { screen = DETAILS; selected = 0; }
         return;
     }
@@ -159,7 +178,15 @@ static void activate(void)
         return;
     }
     struct peer *p = &data.peers[peer];
-    if (selected == 1) { screen = CONFIRM; selected = 0; }
+    if (data.service == BLUETOOTH && selected == 1) {
+        screen = TRUST_PROMPT;
+        selected = 0;
+        data.message[0] = 0;
+    } else if (data.service == BLUETOOTH && selected == 2) {
+        if (!p->trusted) SET(data.message, "Trust this device first");
+        else run(AUTO_RECONNECT);
+    } else if (data.service == BLUETOOTH && selected == 3) run(STATUS);
+    else if (selected == 1 || selected == 4) { screen = CONFIRM; selected = 0; data.message[0] = 0; }
     else if (p->connected) run(DROP_LINK);
     else if (data.service == WIFI && !p->saved && p->security == UNSUPPORTED)
         SET(data.message, "Requires a different authentication method");
@@ -285,6 +312,12 @@ void connections_view(struct view *v)
         SET(v->keycaps[37], "Space");
         SET(v->keycaps[38], "Del");
         SET(v->keycaps[39], "Join");
+    } else if (screen == TRUST_PROMPT) {
+        SET(v->title, "%s", p->trusted ? "Remove trust?" : "Trust device?");
+        SET(v->subtitle, "%s  %.60s", p->address, p->name);
+        card(v, 0, GI_BACK, "Cancel", "Keep current settings");
+        card(v, 1, GI_WARN, p->trusted ? "Remove trust" : "Trust device", p->trusted ?
+             "Also turn off auto reconnect" : "Allow service connections without asking again");
     } else if (screen == CONFIRM) {
         SET(v->subtitle, "Forget %.40s?", p->name);
         card(v, 0, GI_BACK, "Cancel", "Keep the saved connection");
@@ -295,7 +328,21 @@ void connections_view(struct view *v)
             !wifi ? "Pair and connect" : p->security == OPEN ? "Join open network" :
             p->security == PSK ? "Enter password" : "Unsupported network";
         card(v, 0, GI_PLAY, action, wifi || p->saved ? p->address : "Follow the pairing prompts on both devices");
-        if (p->saved) card(v, 1, GI_WARN, "Forget", "Remove saved connection");
+        if (!wifi && p->saved) {
+            card(v, 1, p->trusted ? GI_CHECK : GI_LAYER, p->trusted ? "Remove trust" : "Trust device",
+                 p->trusted ? "Also turns off auto reconnect" : "Allow service connections without prompting");
+            SET(v->cards[1].tag, "%s", p->trusted ? "Trusted" : "Off");
+            const char *detail = !p->trusted ? "Trust this device first" :
+                p->auto_paused ? "Paused until Connect or a radio restart" :
+                "Retry in Startup after leaving Settings";
+            card(v, 2, GI_REFRESH, "Auto reconnect", detail);
+            SET(v->cards[2].tag, "%s", !p->auto_connect ? "Off" : p->auto_paused ? "Paused" : "On");
+            card(v, 3, GI_CPU, "Peripheral battery", p->battery_valid ?
+                 "Select to refresh" : "No reading available. Select to refresh.");
+            if (p->battery_valid) SET(v->cards[3].tag, "%u%%", (unsigned)p->battery);
+            else SET(v->cards[3].tag, "--");
+            card(v, 4, GI_WARN, "Forget", "Remove the bond, trust and auto reconnect");
+        } else if (p->saved) card(v, 1, GI_WARN, "Forget", "Remove saved connection");
     } else if (data.service == USB_STORAGE) {
         if (data.shared || !data.mounted)
             card(v, 0, GI_LAYER, "Reclaim storage", "Eject the disk on the PC first");
@@ -318,7 +365,13 @@ void connections_view(struct view *v)
                 char detail[80];
                 if (wifi && p->address[0]) SET(detail, "%s    %d dBm    %s", p->address, p->signal,
                     p->security == OPEN ? "Open" : p->security == PSK ? "WPA personal" : "Other");
-                else SET(detail, "%s", wifi ? "Saved network" : p->address);
+                else if (wifi) SET(detail, "Saved network");
+                else {
+                    char level[12] = "";
+                    if (p->battery_valid) SET(level, "   %u%%", (unsigned)p->battery);
+                    SET(detail, "%s%s%s%s", p->address, p->trusted ? "   Trusted" : "",
+                        !p->auto_connect ? "" : p->auto_paused ? "   Paused" : "   Auto", level);
+                }
                 card(v, i, p->connected ? GI_CHECK : GI_LAYER, p->name, detail);
                 SET(v->cards[i].tag, "%s", p->connected ? "Connected" : p->saved ? "Saved" : "");
             }

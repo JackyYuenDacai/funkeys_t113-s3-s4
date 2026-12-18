@@ -10,7 +10,7 @@ enum page {
     PAGE_HOME, PAGE_CAN, PAGE_SERIAL, PAGE_I2C, PAGE_GPIO,
     PAGE_LOGS, PAGE_TOOLS, PAGE_GAMES, PAGE_SETTINGS,
     PAGE_DISPLAY, PAGE_SYSTEM, PAGE_COLORS, PAGE_BUTTONS, PAGE_LOG_VIEW, PAGE_CONNECTIONS, PAGE_UTILITIES, PAGE_UTILITY,
-    PAGE_GESTURES, PAGE_SOUNDS, PAGE_QUICK
+    PAGE_GESTURES, PAGE_SOUNDS, PAGE_QUICK, PAGE_BATTERY, PAGE_CONTROLLER
 };
 
 #define WB_ROWS 10
@@ -31,6 +31,8 @@ struct view {
     char title[40], subtitle[80], lines[WB_ROWS][WB_COLS], hint[96];
     int selected;
     int volume;
+    bool low_battery;
+    uint64_t highlight[WB_ROWS]; /* One bit per fixed-width ASCII column. */
     const uint16_t *image;
     int width, height;
     struct game_card cards[GAME_ROWS];
@@ -55,16 +57,18 @@ void wb_reopen(void);
 bool wb_play_pending(void);
 void wb_play_selected(void);
 int wb_save_log(const char *prefix, const char *data, size_t len);
+int wb_settings_read(const char *name, void *buf, size_t size);
+int wb_settings_write(const char *name, const void *data, size_t size);
 int wb_logs(char lines[][WB_COLS], int cap);
 int wb_read_log(const char *name, char lines[][WB_COLS], int cap);
 int wb_games_first(bool enabled);
 bool wb_games_enabled(void);
-int wb_battery(void);
 int wb_volume(void);
 int board_battery(void);
 int wb_inspect(enum page page, char lines[][WB_COLS], int cap);
 
 void debug_enter(enum page page);
+uint32_t wb_millis(void);
 void debug_leave(void);
 void debug_key(enum key key);
 void debug_tap_row(int row);
