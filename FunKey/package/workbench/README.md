@@ -5,11 +5,16 @@ It uses the bundled LVGL 8 sources, Linux evdev and a single 1080 × 32
 RGB565 drawing strip. It reads the visible framebuffer offset and stride
 without changing the display mode. The strip uses 67.5 KiB and the LVGL
 pool reserves 128 KiB. Other memory includes the capture buffers, log rows,
-program code and stack.
+program code and stack. Animated themes additionally cache an RGB565 scene
+and a coverage mask, about 3.8 MiB at full resolution.
 
 ## Getting around
 
-Use the D-pad to move, A to select and B to go back. Start opens All Tools
+Home has four tiles for **Games**, **Utilities**, **Toolbox** and **Settings**.
+The **Recently played** card shows the latest title and opens the history.
+B from that history returns directly to Home.
+
+Use the D-pad to move, A to select and B to go back. Start opens Toolbox
 from the home screen. On a touchscreen, tap a tile or use the arrow, A
 and B buttons at the bottom of a tool. Tap the color bars to exit.
 
@@ -38,6 +43,18 @@ a finger on the screen through the end of boot to enter Workbench once.
 The setting lives in `/mnt/FunKey/workbench/games-first`. If fb0 is
 incompatible, no suitable input is available, or the last input disappears,
 boot continues to the existing launcher. Menu or Esc also exits.
+
+## Appearance
+
+Open **Settings → Appearance** for Wave, Arcade, Pocket, wallpaper previews,
+motion, export and reload. The active theme follows you through submenus and the in-game System Menu. See [theme packages](THEMES.md) for editing, loading
+and caching portable designs.
+
+![Wave, Arcade and Pocket on Home and Power](examples/themes.jpg)
+
+[Matrix](examples/Matrix.t113theme) includes OCR-A lettering, custom icons and programmable digital rain.
+
+![Matrix on Home, Settings and Power](examples/matrix.jpg)
 
 ## Handheld controls
 
@@ -173,7 +190,11 @@ and sound assignments save automatically to
 SD data partition is shared over USB. The PC simulator keeps settings
 in memory and does not access audio or input hardware.
 
-Open **Utilities** for the following tools.
+Open **Utilities** for the following tools. The shared drive contains
+`Music/`, `Gallery/`, `Theme/` and `Wallpapers/`. Copy files over USB storage,
+eject on the host and reclaim the drive before opening these tools.
+Music and Gallery search their own folders, including subdirectories,
+up to 16 levels and 4096 entries. Reopen either tool to refresh it.
 
 | Tool | Use |
 | --- | --- |
@@ -181,10 +202,14 @@ Open **Utilities** for the following tools.
 | Files | Browse SD folders and check file sizes without modifying files. |
 | ROM scan | Count matching files across the 16 systems. A multi-track game can contribute several files. |
 | Storage | Check free space and open the USB sharing controls. |
-| Gallery | Browse PNG images and open a preview up to 4 megapixels per source. |
+| Gallery | Open JPEG and PNG files in Gallery/ with the entire image fitted to the screen. |
 | Play timer | View the last game duration and total game time in this launcher session. |
 | Boot mode | Open Settings to choose the startup screen. |
-| Diagnostics | Open All Tools, also available with Start from home. |
+| Music | Play MP3 and WAV files in Music/ in filename order. Use up/down to browse and A to play or pause. Left/right skips tracks. B stops playback and returns to Utilities. |
+
+Tap a track to play it. The center button pauses or resumes the playing track
+even while browsing. Playback advances to the next file until the list ends.
+The player uses mpg123 and aplay with the default ALSA device.
 
 ### Back up and restore saves
 
@@ -326,7 +351,7 @@ to test the complete selection and mock launch flow without opening a window.
 | I2C Tools | List kernel-registered buses, devices, addresses and drivers without probing the bus. |
 | GPIO | Inspect line names, directions and reported owners without requesting or driving pins. AL means active low. A missing owner does not establish that a pin is safe to use. |
 | Logs | Browse CAN text, raw serial captures and both CSV formats. The binary preview displays bytes in hex. |
-| All Tools | Includes boot framebuffer details, recent DISP2 kernel messages, system information, color bars and button testing. |
+| Toolbox | Includes boot framebuffer details, recent DISP2 kernel messages, system information, color bars and button testing. |
 
 In either debug tool, move up or down to choose a field. Left and right
 change its value. Select **Rescan ports** after attaching an adapter.

@@ -1,6 +1,9 @@
 #include "preferences.h"
+#include "appearance.h"
 #include "wb.h"
 #include "games.h"
+#include "render.h"
+#include "utilities.h"
 #include "connections.h"
 #include "lvgl.h"
 #include "wb_can.h"
@@ -111,7 +114,7 @@ static void press(enum key key)
 
 static void bluetooth_keypad(void)
 {
-    wb_tap(150, 303+3*86); /* Settings -> Bluetooth */
+    wb_tap(150, 751); /* Settings -> Bluetooth */
     wb_tick();
     wb_tap(220, 320+2*121); /* Scan */
     wb_tick();
@@ -143,7 +146,7 @@ static void power_menu(void)
 {
     wb_init();
     wb_tap(380, 1182); /* Home footer */
-    wb_tap(200, 303);
+    wb_tap(200, 490);
     pixels = 0;
     lv_refr_now(NULL);
     assert(wb_sleeping() && pixels == 1080 * 1240);
@@ -152,15 +155,15 @@ static void power_menu(void)
     wb_tick();
     lv_refr_now(NULL);
     assert(!pixels);
-    wb_tap(200, 303); /* Wake only, no click-through */
+    wb_tap(200, 490); /* Wake only, no click-through */
     assert(!wb_sleeping());
     press(WB_A);
     assert(wb_sleeping());
     press(WB_A);
     assert(!wb_sleeping());
     for (int i = 1; i <= 2; ++i) {
-        wb_tap(200, 303+i*86);
-        wb_tap(200, 303+i*86);
+        wb_tap(192+i*348, 490);
+        wb_tap(192+i*348, 490);
         press(WB_A); /* Cancel by default */
         assert(!restarts && !shutdowns);
     }
@@ -173,14 +176,14 @@ static void power_menu(void)
     press(WB_A); press(WB_DOWN); press(WB_A);
     assert(restarts == 1 && !shutdowns && !wb_done());
     press(WB_B);
-    wb_tap(820, 1040); /* Settings */
-    wb_tap(200, 303+9*86);
-    wb_tap(200, 303+2*86);
+    wb_tap(820, 740); /* Settings */
+    wb_tap(770, 895);
+    wb_tap(890, 490);
     accept_power = true;
-    wb_tap(200, 303+4*86);
+    wb_tap(820, 925);
     wb_system_menu();
     press(WB_A);
-    wb_tap(200, 303+4*86);
+    wb_tap(820, 925);
     assert(restarts == 1 && shutdowns == 1 && !wb_done());
     wb_shutdown();
 }
@@ -216,36 +219,48 @@ int main(void)
     }
     press(WB_RIGHT);
     assert(pixels > 0 && pixels < 1080 * 1240 / 2);
-    press(WB_A); press(WB_A); /* reserved UART */
+    assert(render_tile_at(820,420)==HOME_UTILITIES && render_tile_at(530,420)<0);
+    press(WB_A);
+    wb_tap(800,1010);
+    struct view page = {0};
+    utility_view(&page);
+    assert(page.music && render_row_at(540,405)==1 && render_row_at(540,303)<0);
+    press(WB_B); press(WB_B);
+    wb_tap(540,1010);
+    games_view(&page);
+    assert(!strcmp(page.title,"Recently played"));
+    press(WB_B);
+    assert(render_tile_at(160,740)==HOME_TOOLS);
+    wb_tap(160,740);
+    press(WB_DOWN); press(WB_A); press(WB_A); /* reserved UART */
     assert(scans == 1);
     press(WB_B);
     wb_tap(534, 340); /* gutter */
     assert(scans == 1 && !wb_done());
-    wb_tap(134, 410);
+    wb_tap(134, 330);
     assert(scans == 2);
     wb_tap(966, 1191); /* on-screen B */
-    press(WB_DOWN); press(WB_A);
+    press(WB_DOWN); press(WB_DOWN); press(WB_A);
     assert(inspected == PAGE_I2C);
-    press(WB_B); press(WB_RIGHT); press(WB_A);
+    press(WB_B); press(WB_DOWN); press(WB_A);
     assert(inspected == PAGE_GPIO);
-    press(WB_RIGHT); press(WB_DOWN); press(WB_B);
-    press(WB_LEFT); press(WB_DOWN); press(WB_A); press(WB_A);
+    press(WB_B); press(WB_DOWN); press(WB_A); press(WB_A);
     assert(reads == 1);
-    press(WB_B); press(WB_B);
+    press(WB_B); press(WB_B); press(WB_B);
     press(WB_START);
-    for (int i = 0; i < 5; i++) press(WB_DOWN);
+    press(WB_DOWN);
     press(WB_A);
     assert(inspected == PAGE_DISPLAY);
     press(WB_B); press(WB_DOWN); press(WB_A);
     assert(inspected == PAGE_SYSTEM);
     press(WB_B); press(WB_DOWN); press(WB_A); press(WB_B);
     press(WB_DOWN); press(WB_A); press(WB_UP); press(WB_B);
-    press(WB_B); press(WB_DOWN); press(WB_RIGHT); press(WB_A);
+    press(WB_B); press(WB_RIGHT); press(WB_A);
     press(WB_DOWN); press(WB_A);
     assert(games && !wb_done());
     wb_system_menu();
     press(WB_B); /* Resume the same Settings row */
-    wb_tap(150, 303+5*86);
+    wb_tap(770, 320);
     press(WB_A);
     assert(!preferences.enabled);
     press(WB_A); press(WB_DOWN); press(WB_RIGHT);
@@ -253,14 +268,14 @@ int main(void)
     press(WB_B); press(WB_DOWN); press(WB_A);
     press(WB_LEFT);
     assert(preferences.move == SILENT);
-    wb_tap(150, 303+86);
+    wb_tap(150, 452);
     assert(preferences.open == SILENT);
     press(WB_DOWN); press(WB_LEFT);
     assert(preferences.level == 2);
     press(WB_DOWN); press(WB_A); press(WB_DOWN); press(WB_A);
     press(WB_B);
     bluetooth_keypad();
-    press(WB_B); press(WB_LEFT); press(WB_A);
+    press(WB_B); press(WB_LEFT); press(WB_UP); press(WB_A);
     assert(!wb_done());
     press(WB_DOWN); press(WB_A); /* Empty recently played */
     wb_tap(220, 308); /* Back to library */
@@ -276,7 +291,7 @@ int main(void)
     wb_shutdown();
     wb_init();
     wb_game_menu(false, false);
-    wb_tap(200, 303+5*86); /* no legacy shortcut on DraStic */
+    wb_tap(200, 901); /* no legacy shortcut on DraStic */
     assert(!wb_done() && !wb_native_requested());
     wb_system_menu();
     assert(wb_done() && !wb_native_requested());
@@ -287,16 +302,16 @@ int main(void)
     press(WB_A); /* defaults to Cancel */
     assert(!wb_done() && !wb_return_requested());
     press(WB_A); press(WB_B);
-    press(WB_UP); press(WB_A); /* Emulator menu still available */
+    press(WB_LEFT); press(WB_A); /* Emulator menu still available */
     assert(wb_done() && wb_native_requested() && !wb_return_requested());
     wb_shutdown();
     for (int legacy = 0; legacy <= 1; ++legacy) {
         wb_init();
         wb_game_menu(legacy, true);
-        wb_tap(200, 303+(5+legacy)*86);
-        wb_tap(200, 303+(5+legacy)*86); /* repeating tap cannot exit */
+        wb_tap(840, 912);
+        wb_tap(840, 912); /* repeating tap cannot exit */
         assert(!wb_done() && !wb_return_requested());
-        wb_tap(200, 303+86);
+        wb_tap(840, 612);
         assert(wb_done() && wb_return_requested() && !wb_native_requested());
         wb_shutdown();
     }
@@ -305,6 +320,26 @@ int main(void)
     press(WB_UP); press(WB_A);
     wb_system_menu();
     assert(wb_done() && !wb_return_requested());
+    wb_shutdown();
+    wb_init();
+    wb_tap(820,740);
+    wb_tap(350,1030);
+    wb_tap(550,358);
+    assert(appearance_active()->style==ARCADE);
+    press(WB_RIGHT); press(WB_A);
+    assert(appearance_active()->style==POCKET);
+    wb_tap(230,358);
+    assert(appearance_active()->style==WAVE);
+    wb_tap(800,544);
+    wb_tap(956,972);
+    press(WB_B); press(WB_B);
+    int value=picture_level();
+    wb_system_menu();
+    wb_tap(950,678);
+    assert(picture_level()>value);
+    wb_tap(101,678);
+    assert(picture_level()==value);
+    press(WB_B);
     wb_shutdown();
     power_menu();
     lv_mem_monitor_t mem;

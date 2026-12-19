@@ -70,13 +70,13 @@ static int check_tools(void)
     step(WB_LEFT);
     if (battery_level() != 78 || battery_low()) return 21;
     step(WB_B);
-    tap(780, 1030); /* Settings */
-    tap(170, 303+8*86); /* Controllers */
+    tap(780, 740); /* Settings */
+    tap(780, 751); /* Controllers */
     tap(170, 303+5*86); /* Calibration */
     controller_view(&v);
     if (!strstr(v.title, "Calibrate")) return 22;
     step(WB_B); step(WB_B); step(WB_B);
-    tap(755, 866); /* Utilities */
+    tap(755, 420); /* Utilities */
     tap(170, 370); /* Save manager */
     tap(170, 303);
     v = (struct view){0};
@@ -87,7 +87,8 @@ static int check_tools(void)
     utility_view(&v);
     if (!strstr(v.lines[0], ".dss")) return 24;
     step(WB_B); step(WB_B); step(WB_B);
-    tap(780, 420); /* Serial */
+    tap(180, 740); /* Toolbox */
+    tap(180, 505); /* Serial */
     step(WB_A); step(WB_B);
     tap(160, 303+6*86); /* Timeline */
     v = (struct view){0};
@@ -97,7 +98,7 @@ static int check_tools(void)
     tap(160, 303+7*86); /* Export */
     tap(160, 303+9*86); /* Disconnect */
     step(WB_B);
-    tap(210, 420); /* CAN */
+    tap(210, 340); /* CAN */
     step(WB_A); step(WB_B);
     tap(160, 303+4*86); /* CAN activity */
     v = (struct view){0};
@@ -135,11 +136,12 @@ int pc_self_test(void)
     int tools = check_tools();
     if (tools) return tools;
     step(WB_A); step(WB_A); /* CAN setup and simulated capture */
-    step(WB_B); step(WB_UP); step(WB_UP); step(WB_A);
+    step(WB_B); tap(210, 1000); /* Logs */
     char logs[2][WB_COLS];
     if (wb_logs(logs, 2) != 2 || !strstr(logs[0], "can.txt")) return 3;
     step(WB_DOWN); step(WB_A); step(WB_B);
-    wb_tap(210, 1030); /* Games */
+    step(WB_B); step(WB_B);
+    wb_tap(210, 420); /* Games */
     struct view v = {0};
     games_view(&v);
     if (find_title(&v, "Browse ROMs") != 0) return 4;

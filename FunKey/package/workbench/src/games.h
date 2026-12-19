@@ -7,6 +7,8 @@
 enum game_action { GAME_STAY, GAME_HOME, GAME_CLASSIC };
 
 void games_enter(void);
+void games_open_recent(void);
+void games_last_title(char *dest, size_t size);
 void games_leave(void);
 void games_view(struct view *view);
 enum game_action games_key(enum key key);

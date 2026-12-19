@@ -11,9 +11,10 @@ enum page {
     PAGE_LOGS, PAGE_TOOLS, PAGE_GAMES, PAGE_SETTINGS,
     PAGE_DISPLAY, PAGE_SYSTEM, PAGE_COLORS, PAGE_BUTTONS, PAGE_LOG_VIEW, PAGE_CONNECTIONS, PAGE_UTILITIES, PAGE_UTILITY,
     PAGE_GESTURES, PAGE_SOUNDS, PAGE_QUICK, PAGE_BATTERY, PAGE_CONTROLLER,
-    PAGE_POWER, PAGE_SLEEP
+    PAGE_POWER, PAGE_SLEEP, PAGE_APPEARANCE
 };
 
+enum home_tile { HOME_GAMES, HOME_UTILITIES, HOME_TOOLS, HOME_SETTINGS, HOME_RECENT, HOME_COUNT };
 #define WB_ROWS 10
 #define WB_COLS 64
 #define WB_SERIAL_BYTES 8192
@@ -21,8 +22,11 @@ enum page {
 #define GAME_ROWS 7
 enum game_icon {
     GI_PAD, GI_STAR, GI_CLOCK, GI_CPU, GI_CLASSIC, GI_ROM, GI_PLAY,
-    GI_CHECK, GI_REFRESH, GI_SEARCH, GI_LAYER, GI_WARN, GI_BACK
+    GI_CHECK, GI_REFRESH, GI_SEARCH, GI_LAYER, GI_WARN, GI_BACK,
+    GI_WIFI, GI_BLUETOOTH, GI_BATTERY, GI_USB, GI_POWER
 };
+enum power_choice { SCREEN_SLEEP, RESTART, POWER_OFF, POWER_ACTIONS, CONFIRM_ROW };
+enum dialog { DIALOG_NONE, DIALOG_RESTART, DIALOG_OFF, DIALOG_EXIT };
 struct game_card {
     enum game_icon icon;
     char detail[96], tag[18];
@@ -32,6 +36,11 @@ struct view {
     char title[40], subtitle[80], lines[WB_ROWS][WB_COLS], hint[96];
     int selected;
     int volume, controller_battery;
+    int brightness, boot_choice;
+    enum dialog dialog;
+    bool in_game, legacy_menu;
+    bool music, playing;
+    int track;
     bool low_battery;
     uint64_t highlight[WB_ROWS]; /* One bit per fixed-width ASCII column. */
     const uint16_t *image;

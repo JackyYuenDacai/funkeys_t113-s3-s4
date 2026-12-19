@@ -88,7 +88,8 @@ int wb_games_first(bool enabled)
 
 static bool settings_name(const char *name)
 {
-    return name && (!strcmp(name, "serial-presets-v1") || !strcmp(name, "controllers-v1")
+    return name && (!strcmp(name, "theme-cache-v1") || !strcmp(name, "wall-cache-v1") ||
+                    !strcmp(name, "motion-v1") || !strcmp(name, "appearance-v1") || !strcmp(name, "serial-presets-v1") || !strcmp(name, "controllers-v1")
                     || !strcmp(name, CONTROLS_FILE));
 }
 

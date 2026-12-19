@@ -6,7 +6,7 @@
 #include <string.h>
 
 const char *const utility_names[] = {
-    "Save manager", "Files", "ROM scan", "Storage", "Gallery", "Play timer", "Boot mode", "Diagnostics"
+    "Save manager", "Files", "ROM scan", "Storage", "Gallery", "Play timer", "Boot mode", "Music"
 };
 #define SET(dst, ...) snprintf(dst, sizeof(dst), __VA_ARGS__)
 static enum utility tool;
@@ -15,7 +15,10 @@ void utility_played(uint32_t seconds) { last_game = seconds; total += seconds; }
 
 #ifndef WB_PC
 #include <gio/gio.h>
-#include <png.h>
+#include "appearance.h"
+#include "controls.h"
+#include "music.h"
+#include <fcntl.h>
 #include <sys/stat.h>
 #include <unistd.h>
 #ifndef SD_ROOT
@@ -29,6 +32,8 @@ static int pos, failed;
 static char folder[1024], status[72], detail[64];
 static uint16_t *preview;
 static int width, height;
+static int track;
+static enum playback playback;
 static bool local(void)
 {
     struct stat root, sd;
@@ -41,6 +46,11 @@ static bool suffix(const char *name, const char *ext)
     return len > n && !g_ascii_strcasecmp(name+len-n, ext);
 }
 
+static bool picture(const char *name)
+{
+    return suffix(name,".png") || suffix(name,".jpg") || suffix(name,".jpeg");
+}
+
 static void walk(const char *rel, int depth)
 {
     g_autofree char *path = g_build_filename(SD_ROOT, rel, NULL);
@@ -48,7 +58,7 @@ static void walk(const char *rel, int depth)
     if (!dir) { failed++; return; }
     const char *name;
     while ((name=g_dir_read_name(dir))) {
-        if (g_str_has_prefix(name, "._") || !g_utf8_validate(name,-1,NULL)) continue;
+        if ((tool != FILES && name[0] == '.') || g_str_has_prefix(name, "._") || !g_utf8_validate(name,-1,NULL)) continue;
         if (!depth && (!strcmp(name, "Save backups") || !strcmp(name, "System Volume Information"))) continue;
         g_autofree char *sub = *rel ? g_build_filename(rel, name, NULL) : g_strdup(name);
         g_autofree char *file = g_build_filename(SD_ROOT, sub, NULL);
@@ -59,7 +69,8 @@ static void walk(const char *rel, int depth)
             else if (depth < 16) walk(sub, depth+1);
             else failed++;
         } else if (S_ISREG(st.st_mode)) {
-            if (tool == FILES || (tool == GALLERY && suffix(name, ".png")))
+            if (tool == FILES || (tool == GALLERY && picture(name)) ||
+                (tool == MUSIC && (suffix(name,".mp3") || suffix(name,".wav"))))
                 g_ptr_array_add(items, g_strdup(sub));
         }
         if (items->len >= 4096) { failed++; break; }
@@ -89,10 +100,12 @@ static gpointer read_sd(gpointer unused)
         }
         SET(status, "%zu matching files across %d systems", count, wb_system_count);
     } else {
-        walk(folder,0);
+        walk(tool == GALLERY ? "Gallery" : tool == MUSIC ? "Music" : folder,0);
         g_ptr_array_sort(items, compare_paths);
-        SET(status, "%u %s%s", items->len, tool == GALLERY ? "PNG images" : "items",
+        SET(status, "%u %s%s", items->len, tool == GALLERY ? "images in Gallery/" : tool == MUSIC ? "tracks in Music/" : "items",
             failed ? "   Partial list" : "");
+        if (!items->len && (tool == GALLERY || tool == MUSIC))
+            SET(status, "%s", tool == MUSIC ? "Add MP3 or WAV files to Music/" : "Add JPG or PNG files to Gallery/");
     }
     g_atomic_int_set(&done,1);
     return NULL;
@@ -107,33 +120,51 @@ static void load(void)
     task = g_thread_new("sd", read_sd, NULL);
 }
 
-/* Decode only bounded PNGs. Keep a single RGB565 preview at display size. */
-static void open_png(const char *path)
+static void open_picture(const char *path)
 {
-    png_image img = {.version = PNG_IMAGE_VERSION};
-    SET(detail,"Cannot open PNG");
-    if (!png_image_begin_read_from_file(&img,path)) { png_image_free(&img); return; }
-    if (!img.width || !img.height || img.width > 4096 || img.height > 4096 ||
-        img.width * img.height > 4194304) { png_image_free(&img); return; }
-    img.format = PNG_FORMAT_RGBA;
-    g_autofree unsigned char *pixels = g_malloc(PNG_IMAGE_SIZE(img));
-    if (png_image_finish_read(&img,NULL,pixels,0,NULL)) {
-        double scale = MIN(1000.0/img.width, 800.0/img.height);
-        width = MAX(1,(int)(img.width*scale));
-        height = MAX(1,(int)(img.height*scale));
-        preview = g_new(uint16_t,width*height);
-        for (int y=0; y<height; y++) for (int x=0; x<width; x++) {
-            unsigned char *p = pixels+4*((y*img.height/height)*img.width + x*img.width/width);
-            preview[y*width+x] = p[3]<128 ? 0x0865 : (p[0]>>3)<<11 | (p[1]>>2)<<5 | (p[2]>>3);
-        }
-        detail[0] = 0;
+    SET(detail,"Cannot open image");
+    int fd = open(path,O_RDONLY|O_CLOEXEC|O_NOFOLLOW|O_NONBLOCK);
+    if (fd < 0) return;
+    struct stat st;
+    bool ok = !fstat(fd,&st) && S_ISREG(st.st_mode) && st.st_size > 0 && st.st_size <= 16*1024*1024;
+    g_autoptr(GMappedFile) file = ok ? g_mapped_file_new_from_fd(fd,FALSE,NULL) : NULL;
+    close(fd);
+    if (!file) return;
+    preview = decode_picture((unsigned char *)g_mapped_file_get_contents(file),
+                             g_mapped_file_get_length(file), &width, &height);
+    if (preview) detail[0] = 0;
+}
+
+static void play_track(int index)
+{
+    g_autofree char *path = g_build_filename(SD_ROOT, items->pdata[index], NULL);
+    sound_stop();
+    detail[0] = 0;
+    pos = index;
+    if (music_start(path)) {
+        track = pos;
+        playback = PLAYING;
+    } else {
+        track = -1;
+        playback = STOPPED;
+        SET(detail,"Cannot start audio player");
     }
-    png_image_free(&img);
+}
+
+static void toggle_track(void)
+{
+    if (track < 0) play_track(pos);
+    else {
+        music_toggle();
+        playback = playback == PAUSED ? PLAYING : PAUSED;
+    }
 }
 
 void utility_open(enum utility item)
 {
     tool = item;
+    track = -1;
+    playback = STOPPED;
     if (tool == SAVE_BACKUP) { save_manager_open(); return; }
     folder[0] = detail[0] = status[0] = 0;
     pos = 0;
@@ -144,6 +175,7 @@ void utility_open(enum utility item)
 void utility_close(void)
 {
     if (tool == SAVE_BACKUP) { save_manager_close(); return; }
+    if (tool == MUSIC) music_stop();
     if (task) { g_thread_join(task); task = NULL; }
     g_clear_pointer(&preview,g_free);
     g_clear_pointer(&items,g_ptr_array_unref);
@@ -152,6 +184,16 @@ void utility_close(void)
 bool utility_tick(void)
 {
     if (tool == SAVE_BACKUP) return save_manager_tick();
+    if (tool == MUSIC && track >= 0) {
+        playback = music_poll();
+        if (playback == PLAYING || playback == PAUSED) return false;
+        if (playback == FINISHED && track+1 < (int)items->len) play_track(track+1);
+        else {
+            if (playback == PLAY_FAILED) SET(detail,"Cannot play track. Check audio or file.");
+            track = -1;
+        }
+        return true;
+    }
     if (!task || !g_atomic_int_get(&done)) return false;
     g_thread_join(task);
     task = NULL;
@@ -174,7 +216,13 @@ bool utility_key(enum key k)
         return false;
     }
     int n = items->len;
-    if (k == WB_A && tool == ROM_SCAN) load();
+    if (tool == MUSIC && n && (k == WB_LEFT || k == WB_RIGHT)) {
+        int start = track < 0 ? pos : track;
+        play_track((start + (k == WB_RIGHT ? 1 : n-1)) % n);
+    } else if (tool == MUSIC && n && k == WB_A) {
+        if (pos == track) toggle_track();
+        else play_track(pos);
+    } else if (k == WB_A && tool == ROM_SCAN) load();
     else if (k == WB_A && n) {
         const char *name = items->pdata[pos];
         if (g_str_has_suffix(name,"/")) {
@@ -183,7 +231,7 @@ bool utility_key(enum key k)
             load();
         } else {
             g_autofree char *path = g_build_filename(SD_ROOT,name,NULL);
-            if (suffix(path,".png")) open_png(path);
+            if (picture(path)) open_picture(path);
             else {
                 struct stat st;
                 if (!stat(path,&st)) SET(detail,"%lld bytes    Read only",(long long)st.st_size);
@@ -201,7 +249,14 @@ void utility_tap(int row)
 {
     if (tool == SAVE_BACKUP) { save_manager_tap(row); return; }
     if (task || preview || row < 0) return;
-    int index = pos/WB_ROWS*WB_ROWS + row;
+    if (tool == MUSIC && row < MUSIC_FIRST) {
+        if (!items->len) return;
+        if (row == 1) toggle_track();
+        else utility_key(row == 0 ? WB_LEFT : WB_RIGHT);
+        return;
+    }
+    int first = tool == MUSIC ? MUSIC_FIRST : 0, rows = WB_ROWS-first;
+    int index = pos/rows*rows + row-first;
     if (index >= (int)items->len) return;
     pos = index;
     utility_key(WB_A);
@@ -223,18 +278,32 @@ void utility_view(struct view *v)
         SET(v->hint, "B Back to list");
     } else {
         if (*folder) SET(v->subtitle, "/%.64s",folder);
-        for (int i=0; i<WB_ROWS; i++) {
-            int k = pos/WB_ROWS*WB_ROWS+i;
+        int first = tool == MUSIC ? MUSIC_FIRST : 0, rows = WB_ROWS-first;
+        int base = pos/rows*rows;
+        if (tool == MUSIC) {
+            v->music = true;
+            v->playing = playback == PLAYING;
+            v->track = track >= base && track < base+rows ? first + track-base : -1;
+            const char *name = track >= 0 ? items->pdata[track] : NULL;
+            if (name) {
+                SET(v->subtitle, "%s   %d / %u", v->playing ? "Playing" : "Paused", track+1, items->len);
+                g_strlcpy(v->lines[0], strrchr(name,'/')+1, WB_COLS);
+                while (!g_utf8_validate(v->lines[0],-1,NULL)) v->lines[0][strlen(v->lines[0])-1]=0;
+            } else SET(v->lines[0], "%s", items->len ? "Choose a track" : "Music/");
+        }
+        for (int i=first; i<WB_ROWS; i++) {
+            int k = base+i-first;
             if (k >= (int)items->len) break;
             const char *s = items->pdata[k];
             if (*folder) s += strlen(folder)+1;
-            if (tool == GALLERY && strrchr(s,'/')) s = strrchr(s,'/')+1;
+            if (tool == GALLERY) s += strlen("Gallery/");
+            if (tool == MUSIC) s += strlen("Music/");
             SET(v->lines[i],"%.60s",s);
             while (*v->lines[i] && !g_utf8_validate(v->lines[i],-1,NULL))
                 v->lines[i][strlen(v->lines[i])-1]=0;
         }
-        if (items->len) v->selected = pos % WB_ROWS;
-        SET(v->hint, "%s", *detail ? detail : "Left / right pages     B Back");
+        if (items->len) v->selected = first + pos % rows;
+        SET(v->hint, "%s", *detail ? detail : tool == MUSIC ? "A Play / pause     Left / right Skip     B Stop and back" : "Left / right pages     B Back");
     }
 }
 #else
@@ -247,6 +316,14 @@ void utility_view(struct view *v)
 {
     if (tool == SAVE_BACKUP) { save_manager_view(v); return; }
     SET(v->title,"%s",utility_names[tool]);
-    SET(v->subtitle,"SD utilities run on the handheld");
+    if (tool == MUSIC) {
+        v->music = true;
+        v->track = v->selected = MUSIC_FIRST;
+        v->playing = true;
+        SET(v->subtitle, "Playing   1 / 2");
+        SET(v->lines[0], "Night Drive.mp3");
+        SET(v->lines[MUSIC_FIRST], "Night Drive.mp3");
+        SET(v->lines[MUSIC_FIRST+1], "Seaside.wav");
+    } else SET(v->subtitle,"SD utilities run on the handheld");
 }
 #endif

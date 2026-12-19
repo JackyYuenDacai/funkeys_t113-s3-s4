@@ -3,8 +3,9 @@
 #include "wb.h"
 #include <stdint.h>
 
-enum utility { SAVE_BACKUP, FILES, ROM_SCAN, STORAGE, GALLERY, PLAY_TIMER, BOOT_MODE, DIAGNOSTICS };
-extern const char *const utility_names[8];
+enum { MUSIC_FIRST = 3 };
+enum utility { SAVE_BACKUP, FILES, ROM_SCAN, STORAGE, GALLERY, PLAY_TIMER, BOOT_MODE, MUSIC, UTILITY_COUNT };
+extern const char *const utility_names[UTILITY_COUNT];
 void utility_open(enum utility item);
 void utility_close(void);
 void utility_view(struct view *v);

@@ -31,7 +31,7 @@ static struct {
     const char **hits;
     int matches;
     char rom[ROM_PATH_MAX], query[25], edit[25], message[80];
-    bool pending, temporary, resume;
+    bool pending, temporary, resume, recent_shortcut;
 } g;
 
 static const char *leaf(const char *s)
@@ -84,6 +84,12 @@ void games_enter(void)
     struct stat st;
     g.resume = !stat("/mnt/instant_play", &st);
 #endif
+}
+
+void games_open_recent(void)
+{
+    g.recent_shortcut = true;
+    g.page = RECENT;
 }
 
 void games_leave(void)
@@ -234,6 +240,10 @@ static enum game_action back(void)
 {
     switch (g.page) {
     case LIBRARY: return GAME_HOME;
+    case RECENT:
+        if (g.recent_shortcut) return GAME_HOME;
+        show(LIBRARY);
+        break;
     case ROMS: clear_scan(); show(SYSTEMS); break;
     case SEARCH: show(ROMS); break;
     case DETAILS: show(g.source); break;
@@ -396,6 +406,19 @@ static void game_title(char *dest, size_t size, const char *path)
     label(dest, size, name, dot ? (size_t)(dot - name) : strlen(name));
 }
 
+/* Called only on entry to Home, after the library has been closed. */
+void games_last_title(char *dest, size_t size)
+{
+    *dest = 0;
+    const char *dir = wb_library_directory();
+    if (!dir) return;
+    if (!shelf_init(dir)) {
+        const struct shelf_game *last = shelf_get(false, 0);
+        if (last) game_title(dest, size, last->path);
+    }
+    shelf_close();
+}
+
 static void title_card(struct view *v, int row, int system, const char *path)
 {
     const char *name = leaf(path);
@@ -516,7 +539,7 @@ void games_view(struct view *v)
         SET(v->title, "%s", g.page == RECENT ? "Recently played" : "Favorites");
         SET(v->subtitle, "%d game%s", n, n == 1 ? "" : "s");
         if (!n) {
-            card(v, 0, GI_BACK, "Back to library", g.page == RECENT ?
+            card(v, 0, GI_BACK, g.recent_shortcut ? "Back to Startup" : "Back to library", g.page == RECENT ?
                  "Games appear here after you play." : "Choose Add to favorites on a game.", "");
             v->selected = 0;
         }

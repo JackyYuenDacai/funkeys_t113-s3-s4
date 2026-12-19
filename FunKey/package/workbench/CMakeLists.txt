@@ -15,7 +15,7 @@ target_include_directories(wb_lvgl PUBLIC src "${LVGL_DIR}")
 target_compile_options(wb_lvgl PRIVATE -Os -ffunction-sections -fdata-sections)
 
 set(monitors src/debug.c src/analyzer.c src/terminal.c)
-set(frontend src/preferences.c src/utilities.c src/launcher.c src/connections.c src/render.c src/catalog.c
+set(frontend src/formula.c src/motion.c src/theme.c src/skins.c src/appearance.c src/preferences.c src/utilities.c src/launcher.c src/connections.c src/render.c src/catalog.c
              src/rom_scan.c src/games.c src/shelf.c src/save_manager.c src/battery.c src/controller.c ${monitors})
 if(WB_PC)
     if(NOT WIN32)
@@ -62,6 +62,24 @@ if(WB_HOST_TEST)
         find_package(PkgConfig QUIET)
         if(PKG_CONFIG_FOUND)
             pkg_check_modules(AGENT_GIO QUIET IMPORTED_TARGET gio-2.0)
+            pkg_check_modules(THEME_LIBS QUIET IMPORTED_TARGET glib-2.0 libpng libturbojpeg libarchive zlib)
+        endif()
+        if(TARGET PkgConfig::THEME_LIBS)
+            add_executable(wb-themes-check tests/themes.c src/formula.c src/motion.c src/appearance.c src/theme.c
+                           src/theme_cache.c src/theme_pack.c src/skins.c src/storage.c)
+            target_compile_definitions(wb-themes-check PRIVATE WB_MOUNT=".")
+            target_link_libraries(wb-themes-check PRIVATE wb_lvgl PkgConfig::THEME_LIBS)
+            add_test(NAME themes COMMAND wb-themes-check ${CMAKE_CURRENT_SOURCE_DIR}/examples/Matrix.t113theme)
+            if(TARGET PkgConfig::AGENT_GIO)
+                add_executable(wb-media-check tests/media.c src/formula.c src/music.c src/utilities.c
+                               src/appearance.c src/theme.c src/theme_cache.c src/theme_pack.c
+                               src/storage.c src/catalog.c src/rom_scan.c src/skins.c)
+                target_compile_definitions(wb-media-check PRIVATE SD_ROOT="/proc/self/cwd"
+                                           MP3_PLAYER="/proc/self/exe" WAV_PLAYER="/proc/self/exe")
+                target_link_libraries(wb-media-check PRIVATE wb_lvgl PkgConfig::THEME_LIBS PkgConfig::AGENT_GIO)
+                add_test(NAME media COMMAND wb-media-check)
+                set_tests_properties(media PROPERTIES SKIP_RETURN_CODE 77)
+            endif()
         endif()
         find_program(DBUS_DAEMON dbus-daemon)
         if(TARGET PkgConfig::AGENT_GIO)
@@ -94,8 +112,8 @@ elseif(NOT WB_PC)
     add_executable(t113-gestures src/gesture.c src/gestured.c src/storage.c src/status_linux.c src/battery.c src/overlay.c)
     target_compile_options(t113-gestures PRIVATE -Wall -Wextra -Os)
     target_link_libraries(t113-gestures PRIVATE m)
-    pkg_check_modules(CONNECTIONS REQUIRED IMPORTED_TARGET gio-2.0 libcrypto libpng alsa)
-    add_executable(funkey-workbench ${frontend} src/status_linux.c src/sound_linux.c src/overlay.c src/connections_linux.c src/main.c src/inspect.c
+    pkg_check_modules(CONNECTIONS REQUIRED IMPORTED_TARGET gio-2.0 libcrypto libpng libturbojpeg libarchive zlib alsa)
+    add_executable(funkey-workbench ${frontend} src/music.c src/status_linux.c src/sound_linux.c src/overlay.c src/connections_linux.c src/theme_pack.c src/theme_cache.c src/main.c src/inspect.c
                    src/storage.c src/wb_can.c src/wb_serial.c src/play_linux.c src/pair_agent.c src/bt_devices.c src/save_storage.c)
     target_link_libraries(funkey-workbench PRIVATE wb_lvgl m Threads::Threads PkgConfig::CONNECTIONS)
     target_compile_options(funkey-workbench PRIVATE -Wall -Wextra -Os -ffunction-sections -fdata-sections)

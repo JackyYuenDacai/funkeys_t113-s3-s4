@@ -8,7 +8,7 @@ static enum { LIST, DETAILS, PASSWORD, CONFIRM, TRUST_PROMPT } screen;
 static int selected, peer, layout;
 static int return_row;
 static char return_address[18];
-static bool busy, pairing;
+static bool busy, pairing, reclaiming;
 static struct pair_prompt prompt;
 static char password[64];
 static const char *const names[] = {"Wi-Fi", "Bluetooth", "USB storage"};
@@ -26,6 +26,7 @@ static void erase(void)
 
 static void run(enum operation op)
 {
+    reclaiming = op == RECLAIM;
     struct request r = {.service=data.service, .op=op, .enable=!data.powered};
     if (screen != LIST) r.target = data.peers[peer];
     return_address[0] = 0;
@@ -65,6 +66,11 @@ void connections_leave(void)
     if (busy) connection_finish();
     prompt = (struct pair_prompt){0};
     busy = pairing = false;
+}
+
+bool storage_reclaimed(void)
+{
+    return reclaiming && !busy && data.mounted && !data.shared;
 }
 
 bool connections_tick(void)
@@ -337,7 +343,7 @@ void connections_view(struct view *v)
                 "Retry in Startup after leaving Settings";
             card(v, 2, GI_REFRESH, "Auto reconnect", detail);
             SET(v->cards[2].tag, "%s", !p->auto_connect ? "Off" : p->auto_paused ? "Paused" : "On");
-            card(v, 3, GI_CPU, "Peripheral battery", p->battery_valid ?
+            card(v, 3, GI_BATTERY, "Peripheral battery", p->battery_valid ?
                  "Select to refresh" : "No reading available. Select to refresh.");
             if (p->battery_valid) SET(v->cards[3].tag, "%u%%", (unsigned)p->battery);
             else SET(v->cards[3].tag, "--");
@@ -345,8 +351,8 @@ void connections_view(struct view *v)
         } else if (p->saved) card(v, 1, GI_WARN, "Forget", "Remove saved connection");
     } else if (data.service == USB_STORAGE) {
         if (data.shared || !data.mounted)
-            card(v, 0, GI_LAYER, "Reclaim storage", "Eject the disk on the PC first");
-        else card(v, 0, GI_LAYER, "Share SD data", data.cable ?
+            card(v, 0, GI_USB, "Reclaim storage", "Eject the disk on the PC first");
+        else card(v, 0, GI_USB, "Share SD data", data.cable ?
             "Games and saves will be available to the PC" : "Connect a USB data cable first");
         card(v, 1, GI_REFRESH, "Refresh", "Check USB and SD card status");
     } else {
@@ -357,7 +363,7 @@ void connections_view(struct view *v)
         }
         for (int i=0; i<GAME_ROWS && i+start < rows(); i++) {
             int k = i+start;
-            if (!k) card(v, i, GI_CPU, data.powered ? "Turn off" : "Turn on", names[data.service]);
+            if (!k) card(v, i, GI_POWER, data.powered ? "Turn off" : "Turn on", names[data.service]);
             else if (k == 1) card(v, i, GI_REFRESH, "Refresh", "Check connection status");
             else if (k == 2) card(v, i, GI_SEARCH, "Scan", wifi ? "Find nearby networks" : "Find nearby devices");
             else {
@@ -372,7 +378,7 @@ void connections_view(struct view *v)
                     SET(detail, "%s%s%s%s", p->address, p->trusted ? "   Trusted" : "",
                         !p->auto_connect ? "" : p->auto_paused ? "   Paused" : "   Auto", level);
                 }
-                card(v, i, p->connected ? GI_CHECK : GI_LAYER, p->name, detail);
+                card(v, i, p->connected ? GI_CHECK : wifi ? GI_WIFI : GI_BLUETOOTH, p->name, detail);
                 SET(v->cards[i].tag, "%s", p->connected ? "Connected" : p->saved ? "Saved" : "");
             }
         }

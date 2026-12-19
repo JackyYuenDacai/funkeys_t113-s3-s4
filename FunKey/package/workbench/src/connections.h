@@ -62,6 +62,7 @@ static inline bool should_reconnect(const struct peer *p)
 }
 void connections_enter(enum service service);
 bool connections_tick(void);
+bool storage_reclaimed(void);
 bool connections_key(enum key key);
 void connections_tap(int index);
 bool connections_keyboard(void);

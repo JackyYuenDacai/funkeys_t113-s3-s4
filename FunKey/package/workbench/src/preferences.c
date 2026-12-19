@@ -37,16 +37,22 @@ void preference_view(struct view *v, enum page page, int row)
     snprintf(v->hint, sizeof(v->hint), "Up/down Move    Left/right Change    B Back");
     if (page == PAGE_GESTURES) {
         snprintf(v->subtitle, sizeof(v->subtitle), "Tap to change what happens in the launcher and games");
-        LINE(0, "System gestures     %s", preferences.enabled ? "On" : "Off");
-        for (int i = 0; i < GESTURES; i++)
-            LINE(i+1, "%-19s %s", labels[i], actions[preferences.binding[i]]);
+        LINE(0, "System gestures");
+        snprintf(v->cards[0].tag,sizeof v->cards[0].tag,"%s", preferences.enabled ? "On" : "Off");
+        for (int i = 0; i < GESTURES; i++) {
+            LINE(i+1, "%s", labels[i]);
+            snprintf(v->cards[i+1].tag,sizeof v->cards[i+1].tag,"%s",actions[preferences.binding[i]]);
+        }
         LINE(6, "Swipe or pinch, then lift all fingers.");
-        LINE(7, "Games use their own Menu button.");
+        LINE(7, "System Menu also works in games.");
     } else {
         snprintf(v->subtitle, sizeof(v->subtitle), "Tap to cycle through sounds and hear a preview");
-        LINE(0, "Navigation          %s", tones[preferences.move]);
-        LINE(1, "Opening             %s", tones[preferences.open]);
-        LINE(2, "Effects level       %d%%", preferences.level * 20);
+        LINE(0, "Navigation");
+        LINE(1, "Opening");
+        LINE(2, "Effects level");
+        snprintf(v->cards[0].tag,sizeof v->cards[0].tag,"%s", tones[preferences.move]);
+        snprintf(v->cards[1].tag,sizeof v->cards[1].tag,"%s", tones[preferences.open]);
+        snprintf(v->cards[2].tag,sizeof v->cards[2].tag,"%d%%", preferences.level*20);
         LINE(3, "Preview navigation");
         LINE(4, "Preview opening");
         LINE(6, "Set level to 0%% to mute menu sounds.");
