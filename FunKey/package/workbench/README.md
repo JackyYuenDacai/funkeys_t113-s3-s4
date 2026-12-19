@@ -8,6 +8,20 @@ pool reserves 128 KiB. Other memory includes the capture buffers, log rows,
 program code and stack. Animated themes additionally cache an RGB565 scene
 and a coverage mask, about 3.8 MiB at full resolution.
 
+![T113Boy boot logo](examples/t113boy-boot.png)
+
+The boot logo and loading screen share the pixel artwork in
+[`brand.h`](src/brand.h). Run `sh FunKey/package/workbench/tools/boot-logo.sh`
+to regenerate both T113 boot resources after editing it. The generator
+checks the resource layout and replaces only the 480 × 320 RGB565 pixels.
+
+Startup shows the selected game, emulator and launch action while the
+emulator opens. Its SDL 1.2 framebuffer driver keeps this image through
+the first native single-buffer video setup. An emulator that switches
+display modes or draws its own black frame can still interrupt the image.
+
+![Game loading in Wave, Arcade and Pocket](examples/loading.jpg)
+
 ## Getting around
 
 Home has four tiles for **Games**, **Utilities**, **Toolbox** and **Settings**.

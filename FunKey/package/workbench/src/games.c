@@ -621,4 +621,12 @@ void games_view(struct view *v)
     default: break;
     }
     if (*g.message) SET(v->subtitle, "%s", g.message);
+    if (g.pending) {
+        const struct wb_emulator *e = &g.emus[g.emu];
+        v->loading = true;
+        game_title(v->lines[0], sizeof(v->lines[0]), g.rom);
+        SET(v->subtitle, "%s  /  %s", g.platform->name, e->name);
+        SET(v->hint, "%s", e->checkpoint > 0 ? "Restoring checkpoint" :
+            e->checkpoint < 0 ? "Starting new game" : "Loading game");
+    }
 }

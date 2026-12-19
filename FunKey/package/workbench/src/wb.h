@@ -38,7 +38,7 @@ struct view {
     int volume, controller_battery;
     int brightness, boot_choice;
     enum dialog dialog;
-    bool in_game, legacy_menu;
+    bool in_game, legacy_menu, loading;
     bool music, playing;
     int track;
     bool low_battery;

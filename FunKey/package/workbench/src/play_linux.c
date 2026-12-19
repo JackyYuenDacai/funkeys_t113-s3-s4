@@ -156,6 +156,7 @@ int wb_play(const struct wb_emulator *emu, const char *rom, char *error, size_t 
         char slot[16];
         snprintf(slot, sizeof(slot), "%d", checkpoint - 1);
         if (!chdir(GAME_HOME_DIR) &&
+            !setenv("T113BOY_LAUNCH_FRAME", "1", 1) &&
             (!chosen.core || !setenv("HOME", GAME_HOME_DIR, 1)) &&
             (checkpoint ? !setenv("PICOARCH_START_SLOT", checkpoint < 0 ? "new" : slot, 1)
                         : !unsetenv("PICOARCH_START_SLOT")))

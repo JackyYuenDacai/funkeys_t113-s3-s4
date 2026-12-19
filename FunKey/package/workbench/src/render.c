@@ -1,4 +1,5 @@
 #include "render.h"
+#include "brand.h"
 #include "motion.h"
 #include "games.h"
 #include "utilities.h"
@@ -930,6 +931,34 @@ void render_animate(uint32_t now)
     }
 }
 
+static void brand_box(int x, int y, int w, int h, unsigned rgb)
+{
+    box(x,y,w,h,0,rgb);
+}
+
+/* Paint a complete transition before releasing the framebuffer. No timer or
+ * overlay survives the handoff, even if a core starts drawing immediately. */
+static void loading(void)
+{
+    box(0,0,WALL_W,WALL_H,0,NAVY);
+    for (int y=0;y<18;y++) {
+        int span=440-y*14;
+        for (int side=-1;side<=1;side+=2) {
+            int cy=440+side*y*22;
+            for (int x=-span;x<=span;x+=44)
+                box(538+x,cy,4,4,0,TILE);
+        }
+    }
+    brand_mark(brand_box,540,420,8,NAVY,WHITE,MINT,colors->edge,colors->red);
+    text(48,810,984,model.lines[0],&lv_font_montserrat_48,WHITE,LV_TEXT_ALIGN_CENTER);
+    text(58,883,964,model.subtitle,&lv_font_montserrat_32,FAINT,LV_TEXT_ALIGN_CENTER);
+    for (int i=-2;i<=2;i++) {
+        int h=12+(2-abs(i))*9;
+        box(533+26*i,1032-h/2,14,h,4,i==0 ? MINT : abs(i)==1 ? SKY : colors->edge);
+    }
+    text(48,1102,984,model.hint,&lv_font_montserrat_28,MINT,LV_TEXT_ALIGN_CENTER);
+}
+
 static void paint_ui(void)
 {
     if (current == PAGE_SLEEP) {
@@ -1018,6 +1047,7 @@ static void paint_ui(void)
 static void paint(lv_event_t *ev)
 {
     ctx=lv_event_get_draw_ctx(ev);
+    if(model.loading) { loading(); return; }
     if(!scene) { paint_ui(); return; }
     if(pending) paint_ui();
     const lv_area_t *clip=ctx->clip_area;
@@ -1072,7 +1102,7 @@ void render_view(enum page page, const struct view *v, int battery)
     skin=theme;
     colors=&appearance_active()->colors;
     if(changed || page==PAGE_APPEARANCE) lv_obj_set_style_bg_color(screen,lv_color_hex(NAVY),0);
-    if (changed || page==PAGE_APPEARANCE || v->dialog!=model.dialog || page != current || v->image != model.image || model.keyboard != v->keyboard ||
+    if (v->loading || model.loading || changed || page==PAGE_APPEARANCE || v->dialog!=model.dialog || page != current || v->image != model.image || model.keyboard != v->keyboard ||
         model.low_battery != v->low_battery || model.music!=v->music ||
         (v->music && (model.playing!=v->playing || model.track!=v->track || strcmp(model.lines[0],v->lines[0]))) ||
         model.number_pad != v->number_pad || memcmp(model.keycaps, v->keycaps, sizeof(v->keycaps)) ||

@@ -45,6 +45,9 @@ static void choose(int slot, int row)
     }
     expected = slot;
     assert(games_pending());
+    games_view(&v);
+    assert(v.loading && !strcmp(v.lines[0], "mslug2"));
+    assert(!strcmp(v.hint, slot > 0 ? "Restoring checkpoint" : "Starting new game"));
     assert(!games_run());
     games_leave();
 }

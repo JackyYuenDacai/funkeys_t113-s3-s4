@@ -222,8 +222,11 @@ int main(void)
     assert(render_tile_at(820,420)==HOME_UTILITIES && render_tile_at(530,420)<0);
     press(WB_A);
     assert(render_tile_at(540,266)==WEB_BROWSER);
+    pixels = 0;
     wb_tap(540,266);
     assert(wb_play_pending());
+    lv_refr_now(NULL);
+    assert(pixels == 1080 * 1240);
     wb_play_selected();
     assert(!wb_play_pending());
     press(WB_DOWN); press(WB_UP); press(WB_RIGHT); press(WB_A);

@@ -320,6 +320,11 @@ static void refresh(void)
         }
         SET(v.lines[9], "%s", state.quick_message);
         SET(v.hint, "D-pad Move       A Select       B Resume");
+    } else if (state.browser) {
+        v.loading = true;
+        SET(v.lines[0], "Web browser");
+        SET(v.subtitle, "NetSurf");
+        SET(v.hint, "Opening app");
     } else make_view(&v);
     v.controller_battery = state.controller_battery;
     v.low_battery = battery_low();
