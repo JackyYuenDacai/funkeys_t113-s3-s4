@@ -3,7 +3,8 @@
 
 On the T113 MIPI branch, [FunKey Workbench](FunKey/package/workbench/README.md)
 provides CAN and serial monitors, GPIO and I2C inspection, saved captures
-and display diagnostics. Select **Games** to browse ROMs, choose emulators
+and display diagnostics. Use [Utilities → Web browser](FunKey/package/workbench/README.md#web-browser)
+to browse with touch input. Select **Games** to browse ROMs, choose emulators
 or return to the original launcher. A [Windows simulator](FunKey/package/workbench/README.md#windows-simulator)
 lets you try the same controls with sample data.
 The [Startup guide](FunKey/package/workbench/README.md) covers verified save
@@ -38,6 +39,12 @@ Keep this file private (mode `0600`). If you used `rw`, run `ro` after
 saving. Run `wpa_cli -i wlan0 reconfigure` to connect immediately.
 Future boots use the saved profile and request an address with DHCP.
 Replacing the root filesystem also replaces this profile.
+
+If the RTC has reset, the system starts with May 10, 2024 as an offline
+fallback. A Wi-Fi lease starts a background clock sync with Google Public
+NTP (`time.google.com`). The client retries twice if needed and tries again
+on lease renewal or reconnection. Check the system time with `date -u`
+and look for `t113boy-time` in the system log.
 
 ### Check the radios
 

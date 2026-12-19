@@ -1,0 +1,50 @@
+expect 0
+page
+scroll 0 30
+expect 0
+tap 100 149
+expect 0
+tap 100 192
+expect 0
+tap 100 105
+expect 1
+tap 26 450
+edited
+expect 1
+tap 405 598
+expect 0
+tap 100 105
+expect 1
+tap 400 200
+expect 0
+tap 100 232
+expect 1
+tap 100 280
+expect 1
+keyboard 1 0
+expect 0
+tap 100 105
+expect 0
+type 113 0
+keyboard 0 0
+expect 0
+tap 100 280
+expect 1
+tap 100 149
+expect 0
+tap 100 55
+expect 1
+keyboard 1 0
+expect 0
+tap 100 55
+expect 0
+type 97 0
+keyboard 0 0
+expect 0
+tap 100 55
+expect 1
+tap 405 598
+expect 0
+tap 15 378
+expect 0
+quit

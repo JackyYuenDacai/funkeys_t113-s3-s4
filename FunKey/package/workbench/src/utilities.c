@@ -6,7 +6,7 @@
 #include <string.h>
 
 const char *const utility_names[] = {
-    "Save manager", "Files", "ROM scan", "Storage", "Gallery", "Play timer", "Boot mode", "Music"
+    "Save manager", "Files", "ROM scan", "Storage", "Gallery", "Play timer", "Boot mode", "Music", "Web browser"
 };
 #define SET(dst, ...) snprintf(dst, sizeof(dst), __VA_ARGS__)
 static enum utility tool;

@@ -14,6 +14,9 @@ struct wb_emulator {
     const char *id, *name, *exe, *core;
     const char *args[8];  /* NULL-terminated options before the ROM */
     bool available;
+    /* Launch choice only. 0 keeps the emulator default, -1 boots from
+     * the beginning and 1..100 address PicoArch slots 0..99. */
+    int checkpoint;
 };
 
 /* System indices refer to wb_systems. Stable IDs are for preferences. */

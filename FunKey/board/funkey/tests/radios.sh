@@ -17,7 +17,7 @@ mkdir -p "$root/bin" "$root/dev" "$root/etc/init.d" "$root/etc/bluetooth" \
 
 # Normalize the Windows checkout and stand in for the character device.
 for file in etc/init.d/S04modules etc/init.d/S40bluetooth etc/init.d/S40network \
-            etc/init.d/S41dhcpcd etc/init.d/S50dropbear etc/dhcpcd.exit-hook \
+            etc/init.d/S41dhcpcd etc/init.d/S50dropbear etc/dhcpcd.exit-hook etc/rc.local \
             etc/bluetooth/bt_init.sh etc/bluetooth/main.conf etc/sysconfig/modules etc/wpa_supplicant.conf; do
     tr -d '\r' < "$overlay/$file" |
         sed -E -e 's#-c /dev/ttyS1#-e /dev/ttyS1#g' \
@@ -35,7 +35,13 @@ cat > "$root/mock" <<'MOCK'
 set -eu
 cmd=${0##*/}
 case "$cmd" in
-    awk|basename|cat|grep|mkdir|readlink|rm|sed) exec /usr/bin/"$cmd" "$@" ;;
+    awk|basename|cat|flock|grep|mkdir|readlink|rm|sed) exec /usr/bin/"$cmd" "$@" ;;
+    date)
+        if [ "$1" = +%s ]; then echo "$test_epoch"; exit 0; fi ;;
+    ntpd)
+        echo "ntpd $*" >> "$root/log"
+        [ ! -e "$root/ntp-offline" ]
+        exit $? ;;
     egrep) exec /usr/bin/grep -E "$@" ;;
     wpa_cli)
         [ "$*" = "-i wlan0 ping" ] && [ -s "$root/run/wpa_supplicant-wlan0.pid" ] || exit 1
@@ -96,7 +102,8 @@ fi
 MOCK
 chmod +x "$root/mock"
 for file in bin/awk bin/basename bin/cat bin/readlink bin/sed bin/egrep bin/grep bin/mkdir bin/rm bin/usleep \
-            bin/sleep bin/modprobe bin/rfkill bin/ip bin/start-stop-daemon \
+            bin/sleep bin/modprobe bin/rfkill bin/ip bin/start-stop-daemon bin/date bin/flock bin/logger \
+            usr/sbin/ntpd \
             sbin/ifup sbin/ifdown sbin/dhcpcd usr/bin/hciattach usr/sbin/wpa_cli usr/sbin/dropbear \
             usr/libexec/bluetooth/bluetoothd usr/sbin/wpa_supplicant; do
     cp "$root/mock" "$root/$file"
@@ -108,7 +115,8 @@ service() {
 }
 
 hook() {
-    PATH="$stub_path" interface=$1 reason=$2 /bin/sh "$root/etc/dhcpcd.exit-hook"
+    # Only tests wait for background time sync before inspecting its log.
+    PATH="$stub_path" interface=$1 reason=$2 /bin/sh -c '. "$root/etc/dhcpcd.exit-hook"; wait'
 }
 
 expect() {
@@ -119,6 +127,11 @@ expect() {
         exit 1
     fi
 }
+
+grep -qx 'CONFIG_NTPD=y' "$board/busybox.config"
+PATH="$stub_path" test_epoch=7 /bin/sh -e "$root/etc/rc.local"
+PATH="$stub_path" test_epoch=1800000000 /bin/sh -e "$root/etc/rc.local"
+expect 1 '^date -u -s 2024-05-10 00:00:00$'
 
 grep -qx 'AutoEnable=true' "$root/etc/bluetooth/main.conf"
 grep -q '^ctrl_interface=' "$root/etc/wpa_supplicant.conf"
@@ -172,12 +185,35 @@ expect 1 '^ifup -a'
 expect 1 '^dhcpcd -b -C wpa_supplicant -z wlan0,usb0 '
 expect 0 '^dropbear '
 touch "$root/usb-lease"
+echo 1 > "$root/sys/class/net/wlan0/carrier"
+hook wlan0 CARRIER
+hook wlan0 IPV4LL
+expect 0 '^ntpd '
 hook wlan0 BOUND
+expect 1 '^ntpd -n -q -p time.google.com$'
+expect 1 '^logger -t t113boy-time Clock synchronized'
 expect 0 '^dropbear '
 hook usb0 BOUND
 expect 1 '^dropbear .*[-]p 192\.168\.137\.2:22( |$)'
 hook usb0 NOCARRIER
 expect 1 '^stop dropbear '
+expect 1 '^ntpd '
+(
+    flock -n 8
+    hook wlan0 RENEW
+) 8>"$root/run/t113boy-time.lock"
+expect 1 '^ntpd '
+touch "$root/ntp-offline"
+hook wlan0 REBOOT
+expect 4 '^ntpd '
+expect 1 '^logger -t t113boy-time NTP unavailable'
+rm "$root/ntp-offline"
+hook wlan0 REBIND6
+expect 5 '^ntpd '
+echo 0 > "$root/sys/class/net/wlan0/carrier"
+hook wlan0 RENEW
+expect 5 '^ntpd '
+rm "$root/sys/class/net/wlan0/carrier"
 service S41dhcpcd stop
 service S40network stop
 service S40bluetooth stop

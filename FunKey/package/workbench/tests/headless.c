@@ -221,6 +221,14 @@ int main(void)
     assert(pixels > 0 && pixels < 1080 * 1240 / 2);
     assert(render_tile_at(820,420)==HOME_UTILITIES && render_tile_at(530,420)<0);
     press(WB_A);
+    assert(render_tile_at(540,266)==WEB_BROWSER);
+    wb_tap(540,266);
+    assert(wb_play_pending());
+    wb_play_selected();
+    assert(!wb_play_pending());
+    press(WB_DOWN); press(WB_UP); press(WB_RIGHT); press(WB_A);
+    assert(wb_play_pending());
+    wb_play_selected();
     wb_tap(800,1010);
     struct view page = {0};
     utility_view(&page);

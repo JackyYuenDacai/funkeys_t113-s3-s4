@@ -1,4 +1,4 @@
-/* Linux adapter for the G1392 panel. Never change the mode or pan fb0. */
+/* Linux adapter for the G1392 panel. Keep the LCD mode and page unchanged. */
 #define _POSIX_C_SOURCE 200809L
 #include <dirent.h>
 #include <errno.h>
@@ -26,6 +26,7 @@
 #include "system_menu.h"
 #include "overlay.h"
 #include "gamepad.h"
+#include "t113_crop.h"
 #include "controller.h"
 #include <sys/wait.h>
 
@@ -64,7 +65,7 @@ static bool compatible(const struct fb_var_screeninfo *v)
            (bottom - 1) * fix.line_length + right * sizeof(lv_color_t) <= fix.smem_len;
 }
 
-static int open_fb(void)
+static int open_fb(struct fb_var_screeninfo *resume_crop)
 {
     struct fb_var_screeninfo var;
     int fd = open("/dev/fb0", O_RDWR | O_CLOEXEC);
@@ -76,6 +77,18 @@ static int open_fb(void)
     } else {
         mapping = mmap(NULL, fix.smem_len, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
         if (mapping != MAP_FAILED) {
+            /* A stopped PicoArch (or a crashed game) can leave a native
+             * source rectangle on this page. Expand only the crop for UI. */
+            struct fb_var_screeninfo crop;
+            if (t113_read_crop(&var, &crop) &&
+                (crop.xres != var.xres || crop.yres != var.yres)) {
+                if (ioctl(fd, FBIOPAN_DISPLAY, &var) < 0) {
+                    munmap(mapping, fix.smem_len);
+                    close(fd);
+                    return -1;
+                }
+                if (resume_crop) *resume_crop = crop;
+            }
             visible = mapping + var.yoffset * fix.line_length + var.xoffset * sizeof(lv_color_t);
             return fd;
         }
@@ -544,7 +557,8 @@ static int game_overlay(struct pollfd *inputs, int count)
     bool legacy;
     int game = overlay_target(&legacy);
     if (game <= 1 || overlay_pause(game)) return EXIT_FAILURE;
-    int fd = open_fb(), result = EXIT_FAILURE;
+    struct fb_var_screeninfo resume_crop = {0};
+    int fd = open_fb(&resume_crop), result = EXIT_FAILURE;
     size_t row = PANEL_W * sizeof(lv_color_t);
     uint8_t *saved = fd < 0 ? NULL : malloc(row * PANEL_H);
     if (saved) {
@@ -583,6 +597,8 @@ static int game_overlay(struct pollfd *inputs, int count)
         free(saved);
     }
     if (fd >= 0) {
+        if (resume_crop.xres && ioctl(fd, FBIOPAN_DISPLAY, &resume_crop) < 0)
+            perror("workbench: restoring game crop");
         munmap(mapping, fix.smem_len);
         close(fd);
     }
@@ -616,7 +632,7 @@ int main(int argc, char **argv)
     } else if (!count) {
         fprintf(stderr, "workbench: no usable controller\n");
     } else {
-        int fd = open_fb();
+        int fd = open_fb(NULL);
         if (fd >= 0) {
             lv_init();
             lv_disp_draw_buf_t buffer;
@@ -640,7 +656,7 @@ int main(int argc, char **argv)
                     close(fd);
                     wb_play_selected();
                     count = scan_inputs(inputs, 0);
-                    fd = open_fb();
+                    fd = open_fb(NULL);
                     if (fd < 0 || !count || interrupted) {
                         result = EXIT_FAILURE;
                         break;

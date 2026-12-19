@@ -29,9 +29,9 @@ int wb_emulators(int sys, const char *name, const char *prefix,
 {
     assert(!prefix && cap > 1 && wb_rom_matches(sys, name));
     out[0] = (struct wb_emulator){"pcsx", "PCSX", "/usr/games/pcsx", NULL,
-                                 {"-frameskip", "-cdfile"}, !missing};
+                                 {"-frameskip", "-cdfile"}, !missing, 0};
     out[1] = (struct wb_emulator){"lr", "PicoArch", "/usr/games/picoarch",
-                                 "/mnt/Libretro/cores/pcsx_rearmed_libretro.so", {NULL}, true};
+                                 "/mnt/Libretro/cores/pcsx_rearmed_libretro.so", {NULL}, true, 0};
     return 2;
 }
 
@@ -82,6 +82,10 @@ int main(int argc, char **argv)
         }
         assert(argc == 3 && !strcmp(argv[0], "/usr/games/picoarch"));
         assert(!strcmp(argv[1], "/mnt/Libretro/cores/pcsx_rearmed_libretro.so"));
+        if (getenv("EXPECT_SLOT")) {
+            assert(getenv("PICOARCH_START_SLOT"));
+            assert(!strcmp(getenv("PICOARCH_START_SLOT"), getenv("EXPECT_SLOT")));
+        } else assert(!getenv("PICOARCH_START_SLOT"));
         return 17;
     }
     char dir[128], path[256], alias[256], error[80];
@@ -104,6 +108,15 @@ int main(int argc, char **argv)
     unsetenv("WB_TEST_SIGNAL");
     supplied.id = "lr";
     assert(wb_play(&supplied, path, error, sizeof(error)) == -EIO && strstr(error, "17"));
+    for (int i = 0; i < 3; i++) {
+        supplied.checkpoint = (int[]){100, 1, -1}[i];
+        assert(!setenv("EXPECT_SLOT", ((const char *[]){"99", "0", "new"})[i], 1));
+        assert(wb_play(&supplied, path, error, sizeof(error)) == -EIO && strstr(error, "17"));
+    }
+    unsetenv("EXPECT_SLOT");
+    supplied.checkpoint = 101;
+    assert(wb_play(&supplied, path, error, sizeof(error)) == -EINVAL);
+    supplied.checkpoint = 0;
     supplied.id = "unknown";
     assert(wb_play(&supplied, path, error, sizeof(error)) == -EINVAL);
     supplied.id = "pcsx";

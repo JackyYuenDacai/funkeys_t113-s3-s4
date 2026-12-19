@@ -1,14 +1,9 @@
 #!/bin/sh -e
-#
-# rc.local
-#
-# This script is executed at the end of each multiuser runlevel.
-# Make sure that the script will "exit 0" on success or any other
-# value on error.
-#
-# In order to enable or disable this script just change the execution
-# bits.
-#
-# By default this script does nothing.
+
+# S03rclocal runs before Wi-Fi. Keep the offline fallback for a reset RTC
+# without overwriting a newer clock on boot or subsequent console logins.
+if [ "$(date +%s)" -lt 1715299200 ]; then
+	date -u -s '2024-05-10 00:00:00'
+fi
 
 exit 0

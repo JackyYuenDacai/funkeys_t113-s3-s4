@@ -3,6 +3,7 @@
 #include "games.h"
 #include "rom_scan.h"
 #include "shelf.h"
+#include "checkpoints.h"
 
 #include <errno.h>
 #include <stdio.h>
@@ -20,7 +21,7 @@
 
 enum screen {
     LIBRARY, SYSTEMS, ROMS, SEARCH, RECENT, FAVORITES, DETAILS, CHOOSE,
-    MANAGE, DEFAULTS, RESULT, SCREEN_COUNT
+    MANAGE, DEFAULTS, RESULT, SAVES, SCREEN_COUNT
 };
 static struct {
     enum screen page, source;
@@ -29,7 +30,8 @@ static struct {
     struct wb_emulator emus[WB_EMU_MAX];
     struct rom_list files;
     const char **hits;
-    int matches;
+    int matches, saves;
+    struct checkpoint states[100];
     char rom[ROM_PATH_MAX], query[25], edit[25], message[80];
     bool pending, temporary, resume, recent_shortcut;
 } g;
@@ -107,7 +109,8 @@ static int count(void)
     case ROMS: return g.matches + 1; /* search or rescan */
     case SEARCH: return 40;
     case RECENT: case FAVORITES: return shelf_count(g.page == FAVORITES);
-    case DETAILS: return 4;
+    case DETAILS: return g.saves ? 6 : 4;
+    case SAVES: return g.saves;
     case CHOOSE: return g.choices;
     case DEFAULTS: return g.choices + 1;
     case RESULT: return 1;
@@ -186,11 +189,23 @@ static void load_choices(const char *path, const char *preferred)
     }
 }
 
+static void find_saves(void)
+{
+    g.saves = 0;
+    g.pos[SAVES] = 0;
+    if (g.choices && !g.resume && g.emus[g.emu].available) {
+        g.emus[g.emu].checkpoint = 0;
+        g.saves = checkpoints(ROOT "/mnt/FunKey", g.emus[g.emu].core,
+                              g.rom, g.states);
+    }
+}
+
 static void details(const char *path, const char *emulator)
 {
     g.source = g.page;
     SET(g.rom, "%s", path);
     load_choices(path, emulator);
+    find_saves();
     g.pos[DETAILS] = 0;
     show(DETAILS);
 }
@@ -223,7 +238,11 @@ bool games_run(void)
     char path[ROM_PATH_MAX + 256];
     SET(path, "%s%s/%s", ROOT, system_info()->dir, g.rom);
     int result = wb_play(&g.emus[g.emu], path, g.message, sizeof(g.message));
-    if (result < 0) return false;
+    if (result < 0) {
+        find_saves();
+        show(DETAILS);
+        return false;
+    }
     int rc = shelf_recent(system_info()->id, g.rom, g.emus[g.emu].id);
     if (rc) SET(g.message, "Could not update recent games");
     if (g.source == RECENT) g.pos[RECENT] = 0;
@@ -247,7 +266,7 @@ static enum game_action back(void)
     case ROMS: clear_scan(); show(SYSTEMS); break;
     case SEARCH: show(ROMS); break;
     case DETAILS: show(g.source); break;
-    case RESULT: case CHOOSE: show(DETAILS); break;
+    case SAVES: case RESULT: case CHOOSE: show(DETAILS); break;
     case DEFAULTS: show(MANAGE); break;
     default: show(LIBRARY); break;
     }
@@ -319,7 +338,20 @@ static enum game_action select_item(void)
         }
         break;
     }
+    case SAVES:
+        g.emus[g.emu].checkpoint = g.states[i].slot + 1;
+        g.pending = true;
+        break;
     case DETAILS:
+        if (g.saves) {
+            if (i == 1) { show(SAVES); break; }
+            if (i == 0 || i == 2) {
+                g.emus[g.emu].checkpoint = i ? -1 : g.states[0].slot + 1;
+                g.pending = true;
+                break;
+            }
+            i -= 2;
+        }
         if (i == 0 && g.resume) return GAME_CLASSIC;
         if (i == 0 && ready()) {
             g.pending = true;
@@ -340,6 +372,7 @@ static enum game_action select_item(void)
             SET(g.message, "Missing: %.50s", leaf(g.emus[i].core ? g.emus[i].core : g.emus[i].exe));
         } else {
             g.emu = i;
+            find_saves();
             g.pos[DETAILS] = 0;
             show(DETAILS);
         }
@@ -449,6 +482,19 @@ static void library(struct view *v)
          g.resume ? "Continue the pending game first" : "Leave Workbench for the original frontend", "");
 }
 
+static void save_card(struct view *v, int row, int index, bool resume)
+{
+    const struct checkpoint *s = &g.states[index];
+    char name[32], date[40] = "Saved game", detail[80];
+    if (s->slot == 99) SET(name, "Auto checkpoint");
+    else SET(name, "Save slot %d", s->slot + 1);
+    struct tm *when = localtime(&s->modified);
+    if (when) strftime(date, sizeof(date), "%Y-%m-%d  %H:%M", when);
+    SET(detail, "%s   %s", name, date);
+    card(v, row, resume ? GI_PLAY : GI_CLOCK, resume ? "Continue" : name,
+         resume ? detail : date, s->slot == 99 ? "Auto" : "Manual");
+}
+
 static void details_view(struct view *v)
 {
     const struct wb_emulator *e = &g.emus[g.emu];
@@ -462,17 +508,24 @@ static void details_view(struct view *v)
         if (e->core) card(v, 4, GI_LAYER, leaf(e->core), e->core, "Core");
         return;
     }
-    if (g.resume)
+    int extra = g.saves ? 2 : 0;
+    if (g.saves) {
+        char badge[12];
+        SET(badge, "%d", g.saves);
+        save_card(v, 0, 0, true);
+        card(v, 1, GI_CLOCK, "Browse saves", "Choose a checkpoint or save slot", badge);
+        card(v, 2, GI_REFRESH, "Start new game", "Boot the ROM and keep in-game saves", "");
+    } else if (g.resume)
         card(v, 0, GI_CLASSIC, "Resume pending session", "Finish Instant Play before starting a different ROM", "");
     else if (ready())
         card(v, 0, GI_PLAY, g.pending ? "Starting..." : "Play", e->name, g.platform->id);
     else
         card(v, 0, GI_WARN, "Emulator required", "See compatible emulators and missing files", "");
-    card(v, 1, GI_CPU, "Choose emulator", g.choices ? e->name : "No match for this file",
+    card(v, 1 + extra, GI_CPU, "Choose emulator", g.choices ? e->name : "No match for this file",
          ready() && is_default(g.emu) ? "Default" : "");
-    card(v, 2, GI_STAR, favorite() ? "Remove from favorites" : "Add to favorites",
+    card(v, 2 + extra, GI_STAR, favorite() ? "Remove from favorites" : "Add to favorites",
          "Available from the library", "");
-    card(v, 3, GI_CHECK, is_default(g.emu) ? "Clear system default" : "Use as system default",
+    card(v, 3 + extra, GI_CHECK, is_default(g.emu) ? "Clear system default" : "Use as system default",
          g.platform->name, "");
 }
 
@@ -555,6 +608,12 @@ void games_view(struct view *v)
         for (int r = 0; r < GAME_ROWS && first + r < n; r++)
             emulator_card(v, r, first + r - (g.page == DEFAULTS));
         if (!n) card(v, 0, GI_WARN, "No compatible emulator", "Press B to return", "");
+        break;
+    case SAVES:
+        SET(v->title, "Browse saves");
+        game_title(v->subtitle, sizeof(v->subtitle), g.rom);
+        for (int r = 0; r < GAME_ROWS && first + r < n; r++)
+            save_card(v, r, first + r, false);
         break;
     case DETAILS: case RESULT:
         details_view(v);

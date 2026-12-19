@@ -141,6 +141,9 @@ int wb_play(const struct wb_emulator *emu, const char *rom, char *error, size_t 
         if (rc) return failure(error, size, -rc, "Lynx BIOS");
     }
 
+    int checkpoint = emu->checkpoint;
+    if (checkpoint && (!chosen.core || checkpoint < -1 || checkpoint > 100))
+        return failure(error, size, EINVAL, "Invalid checkpoint");
     char *argv[ARG_COUNT + 4];
     arguments(&chosen, rom, argv);
     /* A successful exec closes the writer. Only then can pid record
@@ -150,7 +153,13 @@ int wb_play(const struct wb_emulator *emu, const char *rom, char *error, size_t 
     pid_t child = fork();
     if (!child) {
         close(pipefd[0]);
-        if (!chdir(GAME_HOME_DIR)) execv(argv[0], argv);
+        char slot[16];
+        snprintf(slot, sizeof(slot), "%d", checkpoint - 1);
+        if (!chdir(GAME_HOME_DIR) &&
+            (!chosen.core || !setenv("HOME", GAME_HOME_DIR, 1)) &&
+            (checkpoint ? !setenv("PICOARCH_START_SLOT", checkpoint < 0 ? "new" : slot, 1)
+                        : !unsetenv("PICOARCH_START_SLOT")))
+            execv(argv[0], argv);
         int err = errno;
         while (write(pipefd[1], &err, sizeof(err)) < 0 && errno == EINTR) {}
         _exit(127);
@@ -185,6 +194,8 @@ int wb_play(const struct wb_emulator *emu, const char *rom, char *error, size_t 
     if (rc) return failure(error, size, -rc, "Wait for emulator");
     if (home && (WIFEXITED(status) || (WIFSIGNALED(status) && WTERMSIG(status) == SIGTERM)))
         return WB_PLAY_HOME;
+    if (checkpoint && WIFEXITED(status) && WEXITSTATUS(status) == 42)
+        return failure(error, size, EINVAL, "Could not load checkpoint");
     if (!WIFEXITED(status) || WEXITSTATUS(status) != 0) {
         if (error && size)
             snprintf(error, size, WIFEXITED(status) ? "Emulator exit %d" : "Emulator signal %d",

@@ -198,6 +198,7 @@ up to 16 levels and 4096 entries. Reopen either tool to refresh it.
 
 | Tool | Use |
 | --- | --- |
+| [Web browser](#web-browser) | Open websites and search the web with NetSurf. |
 | Save manager | Create verified snapshots, browse saved files and restore a selected file with an Undo copy. |
 | Files | Browse SD folders and check file sizes without modifying files. |
 | ROM scan | Count matching files across the 16 systems. A multi-track game can contribute several files. |
@@ -210,6 +211,32 @@ up to 16 levels and 4096 entries. Reopen either tool to refresh it.
 Tap a track to play it. The center button pauses or resumes the playing track
 even while browsing. Playback advances to the next file until the list ends.
 The player uses mpg123 and aplay with the default ALSA device.
+
+### Web browser
+
+Connect to Wi-Fi and choose **Utilities → Web browser**. Startup hands
+the display to `/usr/bin/t113-browser`. The home page is local. Tap the
+address bar, enter a URL or search terms, then tap **Go** or **Enter**.
+Bare domains use HTTPS. Searches go to DuckDuckGo.
+
+- Tap a link to follow it. Swipe to scroll. With the controller, move the
+  pointer with the D-pad, press A to click and use L/R to scroll.
+- With no physical keyboard, tapping the address bar or an editable text,
+  password or multiline field opens the touch keyboard. Tap **Hide**, press
+  B or tap outside to dismiss it. Plugging in a keyboard hides it. After
+  unplugging, tap an editable field again to bring it back.
+- Press **Start** or tap **Exit** to return to Utilities. Browsing time
+  does not count towards game time.
+
+NetSurf starts with basic JavaScript enabled through Duktape. For pages
+that stall on scripts, tap **JS on** to switch to **JS off**, then tap
+**Reload**. The switch applies to subsequent page loads. Scripts have a
+two-second execution limit. Modern web apps and some verification pages
+may require features that NetSurf lacks. Cookies last until you exit.
+
+The browser uses Droid Sans Fallback for Chinese characters missing from
+the page font. It displays Traditional and Simplified Chinese. The touch
+keyboard still uses a US English layout.
 
 ### Back up and restore saves
 
@@ -247,6 +274,20 @@ path names. The manager rejects unsafe paths and does not follow symlinks.
    → Emulators** lets you change it without opening a ROM. Automatic picks
    the first installed match for that file type. Recent titles prefer the
    last emulator used if it remains available.
+
+### PicoArch checkpoints and display
+
+Open a title from **Recently played** or **Browse ROMs**. If the selected
+core has saved states for that game, **Continue** loads its automatic
+checkpoint or, if absent, its newest manual state. **Browse saves** lists
+the checkpoint and individual slots. **Start new game** skips loading a
+state and keeps in-game saves. Games without matching states show **Play**.
+
+On the T113, **Hardware scaling** is enabled by default. In **Scaled**
+mode the display engine enlarges supported native game frames to fit the
+panel, centering the picture and preserving its proportions. The System
+Menu uses the full screen. Choose **Stretched** only if you want to fill
+both axes. Unsupported formats and layouts fall back to software scaling.
 
 The library keeps up to 64 favorites, 12 recent titles and system defaults
 in `/mnt/FunKey/workbench/library.tsv`. It stores IDs and relative paths.
@@ -424,6 +465,18 @@ repository root. For an existing output tree, regenerate the FunKey
 configuration and rebuild both the Linux kernel and root filesystem so the
 new drivers and startup hook ship together. The executable installs to
 `/usr/bin/funkey-workbench`.
+
+Workbench selects the `t113-browser` Buildroot package. In a configured
+FunKey output tree, run the following from the repository root to build
+and check it. The browser tests use a host C compiler, Python 3 and
+`qemu-arm-static`. They run the ARM browser with simulated input, a memory
+display and a loopback HTTP server for JavaScript and cookie checks.
+
+```sh
+make -C FunKey/output olddefconfig
+make -C FunKey/output t113-browser workbench-rebuild
+sh FunKey/package/t113-browser/tests/check.sh
+```
 
 To run the isolated tests from the repository root with CMake 3.13 or newer,
 use the following commands. The tests use a memory flush callback and

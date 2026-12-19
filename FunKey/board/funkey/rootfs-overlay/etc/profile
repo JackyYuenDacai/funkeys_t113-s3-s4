@@ -22,8 +22,6 @@ done
 if [ "$(cat /sys/bus/i2c/devices/0-0067/name 2>/dev/null)" != pmhid ]; then
 	insmod /usr/local/sbin/mypoweroff.ko
 fi
-#set defualt machine date
-date -s 2024-05-10
 ulimit -c unlimited
 #grep debugfs /proc/filesystems && mount -t debugfs none /sys/kernel/debug
 alias usbhost="cat /sys/devices/platform/soc@3000000/soc@3000000:usbc0@0/usb_host"

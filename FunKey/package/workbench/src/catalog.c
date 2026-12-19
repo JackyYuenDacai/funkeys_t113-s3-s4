@@ -48,12 +48,12 @@ struct choice {
 #define GAMES "/usr/games/"
 #define CORE(platform, core, label, extensions) \
     {platform, extensions, {"lr-" core, label " / PicoArch", GAMES "picoarch", \
-        "/mnt/FunKey/.sdlretro/cores/" core "_libretro.so", {NULL}, false}, \
+        "/mnt/FunKey/.sdlretro/cores/" core "_libretro.so", {NULL}, false, 0}, \
         "/mnt/Libretro/cores/" core "_libretro.so"}
 #define NATIVE(platform, exe, label, extensions, ...) \
-    {platform, extensions, {exe, label, GAMES exe, NULL, {__VA_ARGS__}, false}, NULL}
+    {platform, extensions, {exe, label, GAMES exe, NULL, {__VA_ARGS__}, false, 0}, NULL}
 #define GNUBOY(platform, extensions) \
-    {platform, extensions, {"gnuboy", "GnuBoy", GAMES "sdlgnuboy", NULL, {NULL}, false}, GAMES "gnuboy"}
+    {platform, extensions, {"gnuboy", "GnuBoy", GAMES "sdlgnuboy", NULL, {NULL}, false, 0}, GAMES "gnuboy"}
 
 /* First choice follows the existing /usr/games/launchers script when present.
  * Each record is a fixed executable and argv, never a shell command. */
@@ -64,7 +64,7 @@ static const struct choice choices[] = {
     GNUBOY(GB, "gb"),
     CORE(GBC, "gambatte", "Gambatte", "gbc gb zip"),
     GNUBOY(GBC, "gbc gb"),
-    {NDS, "nds", {"drastic", "DraStic", GAMES "drastic/launch.sh", NULL, {NULL}, false}, NULL},
+    {NDS, "nds", {"drastic", "DraStic", GAMES "drastic/launch.sh", NULL, {NULL}, false, 0}, NULL},
     CORE(NDS, "melonds", "melonDS", "nds"),
     CORE(NDS, "desmume", "DeSmuME", "nds"),
     CORE(NES, "fceumm", "FCEUmm", "nes fds unf unif zip"),

@@ -13,6 +13,11 @@
 #include "lvgl.h"
 
 #include <stdio.h>
+#ifndef WB_PC
+#include <errno.h>
+#include <unistd.h>
+#include <sys/wait.h>
+#endif
 #include <string.h>
 
 #define COUNT(a) ((int)(sizeof(a) / sizeof((a)[0])))
@@ -51,7 +56,7 @@ static struct {
     bool can_return, confirm_exit, return_home;
     int quick_row, picture;
     char quick_message[WB_COLS], recent[WB_COLS];
-    bool utility_storage, utility_boot;
+    bool utility_storage, utility_boot, browser;
     int tile, tool, row, count, log_pos, battery, controller_battery;
     uint32_t last_draw, last_power;
     char message[WB_COLS], filename[WB_COLS];
@@ -210,6 +215,7 @@ static void make_view(struct view *v)
         break;
     case PAGE_UTILITIES:
         for (int i = 0; i < UTILITY_COUNT; ++i) SET(v->lines[i], "%s", utility_names[i]);
+        if (*state.message) SET(v->lines[WEB_BROWSER], "%s", state.message);
         v->selected = state.utility;
         break;
     case PAGE_HOME:
@@ -445,21 +451,48 @@ void wb_reopen(void)
     refresh();
 }
 
-bool wb_play_pending(void) { return state.page == PAGE_GAMES && games_pending(); }
+bool wb_play_pending(void)
+{
+    return state.browser || (state.page == PAGE_GAMES && games_pending());
+}
+
+static bool run_browser(void)
+{
+#ifndef WB_PC
+    pid_t child = fork();
+    if (child < 0) return false;
+    if (!child) {
+        execl("/usr/bin/t113-browser", "t113-browser", (char *)NULL);
+        _exit(127);
+    }
+    int status;
+    while (waitpid(child, &status, 0) < 0)
+        if (errno != EINTR) return false;
+    return WIFEXITED(status) && !WEXITSTATUS(status);
+#else
+    return true;
+#endif
+}
 
 void wb_play_selected(void)
 {
     if (!wb_play_pending()) return;
     time_t before = time(NULL);
     sound_stop();
-    if (games_run()) {
-        state.from_tools = false;
-        enter(PAGE_HOME);
+    if (state.browser) {
+        state.browser = false;
+        state.message[0] = 0;
+        if (!run_browser()) SET(state.message, "Browser failed");
+    } else {
+        if (games_run()) {
+            state.from_tools = false;
+            enter(PAGE_HOME);
+        }
+        time_t after = time(NULL);
+        if (after > before && after - before < 7 * 86400) utility_played(after - before);
     }
     update_battery();
     preferences_load();
-    time_t after = time(NULL);
-    if (after > before && after - before < 7 * 86400) utility_played(after - before);
     refresh();
     lv_obj_invalidate(lv_scr_act());
 }
@@ -612,12 +645,19 @@ void wb_key(enum key key)
     } else if (state.page == PAGE_UTILITY) {
         if (utility_key(key)) enter(PAGE_UTILITIES);
     } else if (state.page == PAGE_UTILITIES) {
-        if (key == WB_UP || key == WB_DOWN)
-            state.utility = (state.utility + (key == WB_UP ? UTILITY_COUNT-2 : 2)) % UTILITY_COUNT;
-        if (key == WB_LEFT || key == WB_RIGHT) state.utility ^= 1;
+        if (state.utility == WEB_BROWSER) {
+            if (key == WB_UP) state.utility = WEB_BROWSER - 2;
+            if (key == WB_DOWN) state.utility = 0;
+        } else if (key == WB_LEFT || key == WB_RIGHT) {
+            state.utility ^= 1;
+        } else if (key == WB_UP || key == WB_DOWN) {
+            int next = state.utility + (key == WB_UP ? -2 : 2);
+            state.utility = next < 0 || next >= WEB_BROWSER ? WEB_BROWSER : next;
+        }
         if (key == WB_B) enter(PAGE_HOME);
         if (key == WB_A) {
             switch (state.utility) {
+            case WEB_BROWSER: state.browser = true; break;
             case STORAGE:
                 state.utility_storage = true;
                 enter(PAGE_CONNECTIONS);

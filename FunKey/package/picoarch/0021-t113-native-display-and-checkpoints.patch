@@ -1,0 +1,315 @@
+Use native-resolution RGB565 frames on the T113 hardware scaler and
+accept explicit Startup checkpoint selections. Keep the traditional
+Instant Play path when no slot was requested by the launcher.
+
+--- a/main.c
++++ b/main.c
+@@ -230,6 +230,7 @@
+ 	enable_drc = 1;
+ 	use_srm = 0;
+ 	audio_buffer_size = 5;
++	use_display_engine = 1;
+ 	scale_size = SCALE_SIZE_SCALED;
+ 	scale_filter = SCALE_FILTER_SMOOTH;
+ 
+@@ -409,6 +410,7 @@
+ 	case EACTION_NONE:
+ 		break;
+ 	case EACTION_MENU:
++		plat_video_close();
+ 		showload();
+ 		toggle_fast_forward(1); /* Force FF off */
+ 		sram_write();
+@@ -798,7 +800,20 @@
+ 
+ #ifdef FUNKEY_S
+ 	FK_InitMenu();
+-	FK_Resume();
++	const char *launch = getenv("PICOARCH_START_SLOT");
++	if (launch) {
++		int result = startup_checkpoint(launch);
++		unsetenv("PICOARCH_START_SLOT");
++		if (result < 0) {
++			/* Do not autosave or flush SRAM after a failed load. */
++			plat_finish();
++			return 42;
++		}
++		instant_play = false;
++		remove_config(CONFIG_TYPE_AUTO);
++	} else {
++		FK_Resume();
++	}
+ 	FK_InitInstantPlay(argc, argv);
+ #endif
+ 
+--- a/options.c
++++ b/options.c
+@@ -18,6 +18,7 @@
+ int zoom_level = 0; // 0–100
+ pan_display_t pan_display = PAN_DISPLAY_OFF;
+ unsigned audio_buffer_size;
++int use_display_engine;
+ enum scale_size scale_size;
+ enum scale_filter scale_filter;
+ 
+--- a/options.h
++++ b/options.h
+@@ -16,6 +16,7 @@
+ extern int limit_frames;
+ extern int enable_audio;
+ extern int enable_drc;
++extern int use_display_engine;
+ extern int use_srm;
+ extern int rotate_display; // 0 = normal, 1 = 90° CW, 2 = 180°, 3 = 270° CW
+ extern int zoom_level; // 0–100
+--- a/menu.c
++++ b/menu.c
+@@ -792,6 +792,10 @@
+ 	mee_cust_h       ("Zoom level",                  MB_OPT_CUSTOM, mh_zoom_level, mgn_zoom_level, h_zoom_level),
+ 	mee_enum_h       ("Screen panning",           0, pan_display, men_pan_display, h_pan_display),
+ 	mee_enum_h       ("Screen rotation",          0, rotate_display, men_rotate_display, h_rotate_display),
++	mee_onoff_h      ("Hardware scaling",         0, use_display_engine, 1,
++		"Use the T113 display engine in SCALED\n"
++		"or STRETCHED mode. Disable to use the\n"
++		"software scaling filter."),
+ 	mee_enum_h       ("Scaling filter",           0, scale_filter, men_scale_filter, h_scale_filter),
+ 	mee_range_h      ("Audio buffer",             0, audio_buffer_size, 1, 15, h_audio_buffer_size),
+ 	mee_onoff_h      ("Audio adjustment",         0, enable_drc, 1, h_enable_drc),
+--- a/config.c
++++ b/config.c
+@@ -28,6 +28,7 @@
+ 	CE_NUM(enable_drc),
+ 	CE_NUM(use_srm),
+ 	CE_NUM(audio_buffer_size),
++	CE_NUM(use_display_engine),
+ 	CE_NUM(scale_size),
+ 	CE_NUM(scale_filter),
+ 	CE_NUM(rotate_display),
+--- a/plat_sdl.c
++++ b/plat_sdl.c
+@@ -43,6 +43,9 @@
+ static bool frame_dirty = false;
+ static int frame_time = 1000000 / 60;
+ 
++extern int video_width, video_height;
++#include "t113_de.h"
++
+ static uint64_t plat_get_ticks_us_u64(void) {
+ 	uint64_t ret;
+ 	struct timeval tv;
+@@ -116,6 +119,7 @@
+ 	if (h) *h = SCREEN_HEIGHT;
+ 	if (bpp) *bpp = SCREEN_BPP;
+ 
++	de_snapshot();
+ 	return last_game_page ? last_game_page : screen->pixels;
+ }
+ 
+@@ -139,6 +143,7 @@
+ 			SDL_FreeSurface(surface);
+ 		}
+ 	} else {
++		de_snapshot();
+ 		ret = SDL_SaveBMP(screen, imgname);
+ 	}
+ 
+@@ -190,6 +195,7 @@
+ 	SDL_LockSurface(screen);
+ 	memcpy(g_menubg_src_ptr, plat_prepare_screenshot(NULL, NULL, NULL), g_menubg_src_h * g_menubg_src_pp * sizeof(uint16_t));
+ 	SDL_UnlockSurface(screen);
++	de_fullscreen();
+ 	g_menuscreen_ptr = fb_flip();
+ }
+ 
+@@ -235,10 +241,14 @@
+ 	char driver[32];
+ 	/* T113 fbcon waits for the LCD refresh (~59.08 Hz) on each page pan.
+ 	 * Only use this clock for matching FBA games such as Neo Geo. */
+-	if (strcmp(core_name, "fbalpha2012") || frame_rate < 59.0 || frame_rate > 59.2 ||
+-	    getenv("PICOARCH_NO_PAGE_FLIP") || !SDL_VideoDriverName(driver, sizeof(driver)) ||
++	if (getenv("PICOARCH_NO_PAGE_FLIP") || !SDL_VideoDriverName(driver, sizeof(driver)) ||
+ 	    strcmp(driver, "fbcon"))
+ 		return;
++	if (use_display_engine && !(screen->flags & SDL_HWSURFACE) &&
++	    screen->pitch == SCREEN_PITCH && de_open())
++		return;
++	if (strcmp(core_name, "fbalpha2012") || frame_rate < 59.0 || frame_rate > 59.2)
++		return;
+ 
+ 	const Uint32 flags = SDL_HWSURFACE | SDL_DOUBLEBUF;
+ 	screen = SDL_SetVideoMode(SCREEN_WIDTH, SCREEN_HEIGHT, SCREEN_BPP * 8, flags);
+@@ -268,6 +278,13 @@
+ void plat_video_process(const void *data, unsigned width, unsigned height, size_t pitch) {
+ 	static int had_msg = 0;
+ 	frame_dirty = true;
++	if (!msg[0] && de_draw(data, width, height, pitch)) {
++		video_width = width;
++		video_height = height;
++		last_game_page = NULL;
++		return;
++	}
++	de_fullscreen();
+ 	SDL_LockSurface(screen);
+ 
+ 	if (had_msg) {
+@@ -293,7 +310,15 @@
+ 	static uint64_t next_frame_time_us = 0;
+ 
+ 	if (frame_dirty) {
+-		if (initial_back_page) {
++		if (de.active) {
++			if (!de_present()) {
++				PA_WARN("T113 DE pan unavailable, using software scaling\n");
++				de_snapshot();
++				de_close();
++				fb_flip();
++			}
++			next_frame_time_us = 0;
++		} else if (initial_back_page) {
+ 			/* The blocking pan already paces video. A timer delay before it
+ 			 * can miss vblank. During fast forward only present when due. */
+ 			static uint64_t last_flip;
+@@ -341,6 +366,9 @@
+ 
+ void plat_video_close(void)
+ {
++	de_snapshot();
++	de_fullscreen();
++	frame_dirty = false;
+ }
+ 
+ unsigned plat_cpu_ticks(void)
+@@ -624,6 +652,7 @@
+ void plat_finish(void)
+ {
+ 	plat_sound_finish();
++	de_close();
+ 	/* Leave page zero visible for the next single-buffered application. */
+ 	if (initial_back_page && screen->pixels != initial_back_page)
+ 		SDL_Flip(screen);
+--- a/core.c
++++ b/core.c
+@@ -254,6 +254,49 @@
+ 	return ret;
+ }
+ 
++/* Startup sends a slot number, never a path. Keep the prior checkpoint
++ * until a replacement has been serialized and flushed successfully. */
++static bool archive_auto;
++
++int startup_checkpoint(const char *choice)
++{
++	if (!strcmp(choice, "new")) {
++		archive_auto = true;
++		PA_INFO("Startup: fresh boot\n");
++		return 0;
++	}
++	if (!choice[0] || strlen(choice) > 2 ||
++	    strspn(choice, "0123456789") != strlen(choice))
++		return -1;
++	int slot = atoi(choice);
++	if (!state_allowed() || !state_exists(slot))
++		return -1;
++	state_slot = slot;
++	int ret = state_read();
++	if (ret) return ret;
++	archive_auto = slot != 99;
++	if (slot >= 9) state_slot = 0;
++	PA_INFO("Startup: loaded checkpoint %d\n", slot);
++	return 0;
++}
++
++static int archive_checkpoint(const char *name)
++{
++	char saved[MAX_PATH], old_bmp[MAX_PATH+5], new_bmp[MAX_PATH+5];
++	for (int slot = 0; slot < 99; slot++) {
++		state_file_name(saved, sizeof(saved), slot);
++		if (access(saved, F_OK) == 0 || errno != ENOENT) continue;
++		if (rename(name, saved)) return -1;
++		snprintf(old_bmp, sizeof(old_bmp), "%s.bmp", name);
++		snprintf(new_bmp, sizeof(new_bmp), "%s.bmp", saved);
++		if (rename(old_bmp, new_bmp) && errno != ENOENT)
++			PA_WARN("Could not move checkpoint preview\n");
++		PA_INFO("Startup: previous checkpoint saved in slot %d\n", slot);
++		return 0;
++	}
++	return -1;
++}
++
+ int state_write(void) {
+ 	char filename[MAX_PATH];
+ 	FILE *state_file = NULL;
+@@ -261,21 +304,25 @@
+ 	int ret = -1;
+ 
+ 	size_t state_size = current_core.retro_serialize_size();
+-	if (!state_size) {
+-		return false;
+-	}
++	if (!state_size) return -1;
+ 
+ 	state = calloc(1, state_size);
+ 	if (!state) {
+ 		PA_ERROR("Couldn't allocate memory for state\n");
+-		goto error;
++		return -1;
+ 	}
+ 
+ 	state_file_name(filename, MAX_PATH, state_slot);
+-
+-	state_file = fopen(filename, "w");
++	char tmp[MAX_PATH + 12];
++	snprintf(tmp, sizeof(tmp), "%s.tmp.XXXXXX", filename);
++	int fd = mkstemp(tmp);
++	if (fd < 0) {
++		free(state);
++		return -1;
++	}
++	state_file = fdopen(fd, "wb");
+ 	if (!state_file) {
+-		PA_ERROR("Error opening state file: %s\n", strerror(errno));
++		close(fd);
+ 		goto error;
+ 	}
+ 
+@@ -289,15 +336,24 @@
+ 		goto error;
+ 	}
+ 
++	if (fflush(state_file) || fsync(fd)) goto error;
++	int closed = fclose(state_file);
++	state_file = NULL;
++	if (closed) goto error;
++	if (state_slot == 99 && archive_auto && state_exists(99)) {
++		if (archive_checkpoint(filename)) goto error;
++		archive_auto = false;
++	}
++	if (rename(tmp, filename)) goto error;
+ 	plat_dump_screen(filename);
+-
+ 	ret = 0;
+ error:
+-	if (state)
+-		free(state);
+-	if (state_file)
+-		fclose(state_file);
+-
++	free(state);
++	if (state_file) fclose(state_file);
++	if (ret) {
++		unlink(tmp);
++		PA_ERROR("Failed to save checkpoint\n");
++	}
+ 	sync();
+ 	return ret;
+ }
+--- a/core.h
++++ b/core.h
+@@ -55,6 +55,7 @@
+ void state_file_name(char *name, size_t size, int slot);
+ bool state_exists(int slot);
+ int state_read(void);
++int startup_checkpoint(const char *choice);
+ int state_write(void);
+ int state_resume(void);
+ 

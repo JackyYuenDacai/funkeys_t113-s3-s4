@@ -1,0 +1,177 @@
+T113Boy: integrate panel and expose editable hit targets in framebuffer frontend
+--- a/netsurf/frontends/framebuffer/gui.c
++++ b/netsurf/frontends/framebuffer/gui.c
+@@ -486,22 +486,22 @@
+ 
+ 	nsfb_enumerate_surface_types(framebuffer_pick_default_fename, NULL);
+ 
+-	febpp = 32;
++	febpp = 16;
+ 
+ 	fewidth = nsoption_int(window_width);
+ 	if (fewidth <= 0) {
+-		fewidth = 800;
++		fewidth = 540;
+ 	}
+ 	feheight = nsoption_int(window_height);
+ 	if (feheight <= 0) {
+-		feheight = 600;
++		feheight = 540;
+ 	}
+ 
+ 	if ((nsoption_charp(homepage_url) != NULL) && 
+ 	    (nsoption_charp(homepage_url)[0] != '\0')) {
+ 		feurl = nsoption_charp(homepage_url);
+ 	} else {
+-		feurl = NETSURF_HOMEPAGE;
++		feurl = "file:///usr/share/t113-browser/home.html";
+ 	}
+ 
+ 	while((opt = getopt_long(argc, argv, "f:b:w:h:",
+@@ -611,39 +611,12 @@
+ 	return true;
+ }
+ 
+-static void framebuffer_run(void)
+-{
+-	nsfb_event_t event;
+-	int timeout; /* timeout in miliseconds */
+-
+-	while (fb_complete != true) {
+-		/* run the scheduler and discover how long to wait for
+-		 * the next event.
+-		 */
+-		timeout = schedule_run();
+-
+-		/* if redraws are pending do not wait for event,
+-		 * return immediately
+-		 */
+-		if (fbtk_get_redraw_pending(fbtk))
+-			timeout = 0;
+-
+-		if (fbtk_event(fbtk, &event, timeout)) {
+-			if ((event.type == NSFB_EVENT_CONTROL) &&
+-			    (event.value.controlcode ==  NSFB_CONTROL_QUIT))
+-				fb_complete = true;
+-		}
+-
+-		fbtk_redraw(fbtk);
+-	}
+-}
++#include "handheld.inc"
+ 
+ static void gui_quit(void)
+ {
+ 	NSLOG(netsurf, INFO, "gui_quit");
+ 
+-	urldb_save_cookies(nsoption_charp(cookie_jar));
+-
+ 	framebuffer_finalise();
+ }
+ 
+@@ -1990,7 +1963,11 @@
+ static nserror
+ gui_window_set_url(struct gui_window *g, nsurl *url)
+ {
+-	fbtk_set_text(g->url, nsurl_access(url));
++	if (g == window_list) {
++		if (ui.focus == FIELD) dismiss();
++		snprintf(ui.url, sizeof(ui.url), "%s", nsurl_access(url));
++		ui.dirty = true;
++	}
+ 	return NSERROR_OK;
+ }
+ 
+@@ -2109,6 +2086,7 @@
+ 	int c_x, c_y, c_h;
+ 
+ 	if (fbtk_get_caret(g->browser, &c_x, &c_y, &c_h)) {
++		if (g == window_list && ui.focus == FIELD) dismiss();
+ 		/* browser window owns the caret, so can remove it */
+ 		fbtk_set_caret(g->browser, false, 0, 0, 0, NULL);
+ 	}
+@@ -2195,6 +2173,7 @@
+ 		.layout = framebuffer_layout_table,
+ 	};
+ 
++	if (!panel_init()) die("T113Boy display or input unavailable");
+         ret = netsurf_register(&framebuffer_table);
+         if (ret != NSERROR_OK) {
+ 		die("NetSurf operation table failed registration");
+@@ -2225,6 +2204,11 @@
+ 		fprintf(stderr, "Message translations failed to load\n");
+ 	}
+ 
++	nsoption_set_charp(fb_toolbar_layout, strdup("q"));
++	nsoption_set_bool(fb_osk, false);
++	nsoption_set_charp(ca_bundle, strdup("/usr/share/t113-browser/ca-certificates.crt"));
++	nsoption_set_int(memory_cache_size, 6 * 1024 * 1024);
++
+ 	/* common initialisation */
+ 	ret = netsurf_init(NULL);
+ 	if (ret != NSERROR_OK) {
+@@ -2237,7 +2221,7 @@
+ 	if (process_cmdline(argc,argv) != true)
+ 		die("unable to process command line.\n");
+ 
+-	nsfb = framebuffer_initialise(fename, fewidth, feheight, febpp);
++	nsfb = framebuffer_initialise("ram", WIDTH, HEIGHT - BAR, 16);
+ 	if (nsfb == NULL)
+ 		die("Unable to initialise framebuffer");
+ 
+@@ -2248,9 +2232,7 @@
+ 
+ 	fbtk = fbtk_init(nsfb);
+ 
+-	fbtk_enable_oskb(fbtk);
+-
+-	urldb_load_cookies(nsoption_charp(cookie_file));
++	/* Browser sessions do not persist cookies on the handheld. */
+ 
+ 	/* create an initial browser window */
+ 
+--- a/netsurf/frontends/framebuffer/Makefile
++++ b/netsurf/frontends/framebuffer/Makefile
+@@ -172,7 +172,7 @@
+ # ----------------------------------------------------------------------------
+ 
+ # S_FRONTEND are sources purely for the framebuffer build
+-S_FRONTEND := gui.c framebuffer.c schedule.c bitmap.c fetch.c	\
++S_FRONTEND := panel.c gui.c framebuffer.c schedule.c bitmap.c fetch.c	\
+ 	findfile.c corewindow.c local_history.c clipboard.c
+ 
+ # toolkit sources
+--- a/netsurf/content/handlers/html/form_internal.h
++++ b/netsurf/content/handlers/html/form_internal.h
+@@ -84,6 +84,7 @@
+ 	char *value;			/**< Current value of control */
+ 	char *initial_value;		/**< Initial value of control */
+ 	char *last_synced_value;        /**< The last value sync'd to the DOM */
++	bool editable;
+ 	bool disabled;			/**< Whether control is disabled */
+ 
+ 	struct box *box;		/**< Box for control */
+--- a/netsurf/content/handlers/html/box_textarea.c
++++ b/netsurf/content/handlers/html/box_textarea.c
+@@ -331,7 +331,8 @@
+ 		text = "";
+ 	}
+ 
+-	if (read_only || disabled)
++	gadget->editable = !read_only && !disabled;
++	if (!gadget->editable)
+ 		ta_flags |= TEXTAREA_READONLY;
+ 
+ 	gadget->data.text.data.gadget = gadget;
+--- a/netsurf/content/handlers/html/html.c
++++ b/netsurf/content/handlers/html/html.c
+@@ -1503,7 +1503,8 @@
+ 			case GADGET_TEXTBOX:
+ 			case GADGET_TEXTAREA:
+ 			case GADGET_PASSWORD:
+-				data->form_features = CTX_FORM_TEXT;
++				data->form_features = box->gadget->editable ?
++						CTX_FORM_TEXT : CTX_FORM_NONE;
+ 				break;
+ 
+ 			case GADGET_FILE:

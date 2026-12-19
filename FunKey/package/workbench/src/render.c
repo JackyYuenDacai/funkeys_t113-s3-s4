@@ -390,7 +390,10 @@ static lv_area_t rect(int x,int y,int w,int h)
 static lv_area_t tile_area(int i)
 {
     int x=28+i%2*522;
-    if(current==PAGE_UTILITIES) return rect(x,292+i/2*204,502,184);
+    if(current==PAGE_UTILITIES) {
+        if(i==WEB_BROWSER) return rect(28,212,1024,110);
+        return rect(x,338+i/2*194,502,176);
+    }
     if(i==HOME_RECENT) return rect(28,930,1024,174);
     return rect(x,292+i/2*319,502,299);
 }
@@ -536,7 +539,7 @@ static void badge(enum icon id,int x,int y,int size,unsigned color,bool active)
 static void home_screen(void)
 {
     static const enum icon home[HOME_COUNT]={PAD,GRID,TOOLBOX,SLIDERS,TIME};
-    static const enum icon utilities[UTILITY_COUNT]={SAVE,FOLDER,FIND,CARD,PHOTO,TIME,SHUTDOWN,NOTE};
+    static const enum icon utilities[UTILITY_COUNT]={SAVE,FOLDER,FIND,CARD,PHOTO,TIME,SHUTDOWN,NOTE,RADIO};
     for(int i=0;i<tile_count(current);i++) {
         lv_area_t a=tile_area(i);
         int x=a.x1,y=a.y1,h=lv_area_get_height(&a);
@@ -559,6 +562,10 @@ static void home_screen(void)
             }
             icon(home[i],cx,cy,180,active ? NAVY : color,base);
             text(x+12,y+240,478,model.lines[i],&lv_font_montserrat_48,fg,LV_TEXT_ALIGN_CENTER);
+        } else if(i==WEB_BROWSER) {
+            badge(utilities[i],x+86,y+h/2,90,color,active);
+            text(x+161,y+h/2,740,model.lines[i],&lv_font_montserrat_40,fg,LV_TEXT_ALIGN_LEFT);
+            text(x+904,y+h/2,84,LV_SYMBOL_RIGHT,&lv_font_montserrat_40,active ? NAVY : color,LV_TEXT_ALIGN_CENTER);
         } else {
             badge(utilities[i],x+86,y+h/2,110,color,active);
             text(x+161,y+h/2,324,model.lines[i],&lv_font_montserrat_40,fg,LV_TEXT_ALIGN_LEFT);
