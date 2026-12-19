@@ -790,7 +790,7 @@ static void power_screen(void)
 {
     const enum icon ids[]={MOON,RELOAD,SHUTDOWN};
     const unsigned colors3[]={LILAC,SKY,colors->red};
-    const char *const help[]={"Linux stays on. Tap or press A to wake.",
+    const char *const help[]={"Wi-Fi and Bluetooth off. Tap to wake.",
                               "Reboot T113Boy and return to the launcher.",
                               "Shut down T113Boy. Use the power key to start."};
     for(int i=0;i<POWER_ACTIONS;i++) {
@@ -804,7 +804,7 @@ static void power_screen(void)
     bool timer=model.selected==AUTO_SLEEP;
     text(30,788,1020,timer ? "Idle auto sleep" : model.lines[model.selected],
          &lv_font_montserrat_48,WHITE,LV_TEXT_ALIGN_CENTER);
-    const char *note=timer ? "Tap or press A to change the screen timeout." : help[model.selected];
+    const char *note=timer ? "Sleep turns off Wi-Fi and Bluetooth." : help[model.selected];
     text(30,870,1020,*model.lines[5] ? model.lines[5] : note,
          &lv_font_montserrat_32,*model.lines[5] ? colors->red : FAINT,LV_TEXT_ALIGN_CENTER);
     panel(action_area(AUTO_SLEEP),MINT,timer);

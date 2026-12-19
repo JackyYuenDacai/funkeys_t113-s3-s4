@@ -139,20 +139,34 @@ static void bluetooth_keypad(void)
     press(WB_B);
 }
 
+static bool simulated_power(enum service service, enum operation op, bool enable)
+{
+    struct connections status;
+    connection_start(&(struct request){.service=service, .op=op, .enable=enable});
+    assert(connection_poll(&status));
+    return status.powered;
+}
+
 static void power_menu(void)
 {
     wb_init();
+    assert(simulated_power(WIFI, POWER, true));
+    assert(!simulated_power(BLUETOOTH, POWER, false));
     wb_tap(380, 1182); /* Home footer */
     wb_tap(200, 490);
     pixels = 0;
     lv_refr_now(NULL);
     assert(wb_sleeping() && pixels == 1080 * 1240);
+    assert(!simulated_power(WIFI, STATUS, false));
+    assert(!simulated_power(BLUETOOTH, STATUS, false));
     pixels = 0;
     lv_tick_inc(6000);
     wb_tick();
     lv_refr_now(NULL);
     assert(!pixels);
     wb_tap(200, 490); /* Wake only, no click-through */
+    assert(simulated_power(WIFI, STATUS, false));
+    assert(!simulated_power(BLUETOOTH, STATUS, false));
     assert(!wb_sleeping());
     press(WB_A);
     assert(wb_sleeping());
@@ -372,6 +386,8 @@ int main(void)
     wb_shutdown();
     wb_init();
     wb_shortcut('P');
+    assert(simulated_power(BLUETOOTH, POWER, true));
+    assert(simulated_power(WIFI, POWER, true));
     wb_tap(420,1010); /* Enable 30-second idle sleep. */
     lv_tick_inc(29999); wb_tick();
     assert(!wb_sleeping());
@@ -380,7 +396,11 @@ int main(void)
     assert(!wb_sleeping());
     lv_tick_inc(5001); wb_tick(); lv_refr_now(NULL);
     assert(wb_sleeping());
+    assert(!simulated_power(BLUETOOTH, STATUS, false));
+    assert(!simulated_power(WIFI, STATUS, false));
     wb_tap(800,420); /* Wake without opening Utilities. */
+    assert(simulated_power(BLUETOOTH, STATUS, false));
+    assert(simulated_power(WIFI, STATUS, false));
     assert(!wb_sleeping() && render_tile_at(820,420)==HOME_UTILITIES);
     wb_shortcut('S');
     wb_tap(200,838);

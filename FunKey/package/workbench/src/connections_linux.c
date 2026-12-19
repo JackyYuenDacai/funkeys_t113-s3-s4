@@ -1,6 +1,7 @@
 #define _GNU_SOURCE
 #include "connections.h"
 #include "bt_devices.h"
+#include "radio_sleep.h"
 #include "pair_agent.h"
 #include <openssl/evp.h>
 #include <openssl/crypto.h>
@@ -369,6 +370,12 @@ static bool action(GDBusConnection *bus, const char *path, const char *iface,
     return result != NULL;
 }
 
+static bool adapter_power(GDBusConnection *bus, bool enabled)
+{
+    return action(bus, ADAPTER, PROPERTIES, "Set",
+                  g_variant_new("(ssv)", POWERED, "Powered", g_variant_new_boolean(enabled)));
+}
+
 static bool pairable(GDBusConnection *bus, bool enabled)
 {
     return action(bus, ADAPTER, PROPERTIES, "Set",
@@ -470,8 +477,7 @@ static void bluetooth(const struct request *r, struct connections *out)
     g_autoptr(GDBusConnection) bus = g_bus_get_sync(G_BUS_TYPE_SYSTEM, NULL, NULL);
     if (!bus) return;
     if (r->op == POWER) {
-        if (!action(bus, ADAPTER, PROPERTIES, "Set", g_variant_new("(ssv)", POWERED,
-                    "Powered", g_variant_new_boolean(r->enable)))) MSG("Power change failed");
+        if (!adapter_power(bus, r->enable)) MSG("Power change failed");
         else if (r->enable) bt_resume_all();
     } else if (r->op == SCAN) {
         if (action(bus, ADAPTER, POWERED, "StartDiscovery", NULL)) {
@@ -519,6 +525,104 @@ static GCancellable *retry_cancel;
 static gint retry_done;
 static bool retry_now = true;
 
+/* Target only wlan0's PHY. The XR829 shares hardware with Bluetooth.
+ * Keep supplicant and dhcpcd alive so they can reuse the saved network. */
+#define WLAN_PHY "/sys/class/net/wlan0/phy80211"
+static char wlan_id[16];
+static bool rejoin;
+
+static bool wifi_suspend(void)
+{
+    g_autoptr(GDir) dir = g_dir_open(WLAN_PHY, 0, NULL);
+    if (!dir) return false;
+    const char *entry;
+    while ((entry = g_dir_read_name(dir))) {
+        if (!g_str_has_prefix(entry, "rfkill")) continue;
+        const char *id = entry + 6;
+        if (!*id || strlen(id) >= sizeof wlan_id || id[strspn(id, "0123456789")]) continue;
+        g_autofree char *path = g_build_filename(WLAN_PHY, entry, "soft", NULL);
+        g_autofree char *blocked = NULL;
+        if (!g_file_get_contents(path, &blocked, NULL, NULL) || blocked[0] != '0') return false;
+        SET(wlan_id, "%s", id);
+        int fd = control();
+        char status[2048];
+        rejoin = fd >= 0 && ask(fd, status, sizeof status, "STATUS") && current_id(status) >= 0;
+        if (fd >= 0) close(fd);
+        return command((char *[]){"/usr/sbin/rfkill", "block", wlan_id, NULL});
+    }
+    return false;
+}
+
+static bool wifi_resume(void)
+{
+    char path[128];
+    SET(path, WLAN_PHY "/rfkill%s", wlan_id);
+    if (!g_file_test(path, G_FILE_TEST_IS_DIR) ||
+        !command((char *[]){"/usr/sbin/rfkill", "unblock", wlan_id, NULL})) return false;
+    if (rejoin) {
+        int fd = control();
+        if (fd >= 0) {
+            OK(fd, "RECONNECT");
+            close(fd);
+        }
+    }
+    return true;
+}
+
+static bool bt_suspend(void)
+{
+    g_autoptr(GDBusConnection) bus = g_bus_get_sync(G_BUS_TYPE_SYSTEM, NULL, NULL);
+    if (!bus) return false;
+    g_autoptr(GVariant) reply = call(bus, ADAPTER, PROPERTIES, "Get",
+                                    g_variant_new("(ss)", POWERED, "Powered"));
+    if (!reply) return false;
+    g_autoptr(GVariant) value = NULL;
+    g_variant_get(reply, "(v)", &value);
+    return g_variant_get_boolean(value) && adapter_power(bus, false);
+}
+
+static bool bt_resume(void)
+{
+    g_autoptr(GDBusConnection) bus = g_bus_get_sync(G_BUS_TYPE_SYSTEM, NULL, NULL);
+    return bus && adapter_power(bus, true);
+}
+
+static struct sleep_radio wlan = {.suspend=wifi_suspend, .resume=wifi_resume};
+static struct sleep_radio bt = {.suspend=bt_suspend, .resume=bt_resume};
+
+void connections_sleep(bool sleeping)
+{
+    if (sleeping && retry_cancel) g_cancellable_cancel(retry_cancel);
+    if (!sleeping) retry_now = true;
+    radio_request(&wlan, sleeping);
+    radio_request(&bt, sleeping);
+}
+
+void connections_restore(void)
+{
+    connections_sleep(false);
+    radio_wait(&wlan);
+    radio_wait(&bt);
+}
+
+/* Check only when the idle timer expires. A listening Dropbear socket alone
+ * should not keep the screen on. Wi-Fi SSH binds IPv4 port 2222. */
+bool connections_in_use(void)
+{
+    if (connection_ftp_alive()) return true;
+    FILE *f = fopen("/proc/net/tcp", "re");
+    if (!f) return false;
+    char line[512];
+    unsigned port, state;
+    bool active = false;
+    while (fgets(line, sizeof line, f)) {
+        if (sscanf(line, " %*u: %*x:%x %*s %x", &port, &state) == 2 &&
+            port == 2222 && state == 1) { active = true; break; }
+    }
+    fclose(f);
+    return active;
+}
+
 static gpointer reconnect(gpointer arg)
 {
     GCancellable *cancel = arg;
@@ -550,7 +654,7 @@ static void join_retry(void)
 void connections_maintain(uint32_t now)
 {
     static uint32_t last;
-    if (thread) return;
+    if (thread || radio_busy(&bt)) return;
     if (retry_thread) {
         if (!g_atomic_int_get(&retry_done)) return;
         join_retry();
@@ -568,6 +672,9 @@ static gpointer worker(gpointer arg)
 {
     struct request *r = arg;
     join_retry();
+    /* A settings request immediately after wake must observe restored power. */
+    if (r->service == BLUETOOTH) radio_wait(&bt);
+    else radio_wait(&wlan);
     result = (struct connections){.service=r->service};
     if (r->service == WIFI) wifi(r, &result);
     else if (r->service == BLUETOOTH) bluetooth(r, &result);

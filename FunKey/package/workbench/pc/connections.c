@@ -18,7 +18,11 @@ static const struct {
 
 static struct connections demo[4];
 static struct connections *current;
-static bool off[2];
+static bool off[2], sleeping;
+
+bool connections_in_use(void) { return connection_ftp_alive(); }
+void connections_sleep(bool sleep) { sleeping = sleep; }
+void connections_restore(void) { sleeping = false; }
 static struct pair_prompt prompt;
 static unsigned sequence, polls;
 static int pairing;
@@ -108,7 +112,7 @@ void connection_start(const struct request *r)
         if (r->op == FTP_STOP) connection_ftp_stop();
     } else {
         if (r->op == POWER) off[r->service] = !r->enable;
-        current->powered = !off[r->service];
+        current->powered = !sleeping && !off[r->service];
         if (!current->powered) {
             for (int i=0; i<current->count; i++) {
                 current->peers[i].connected = false;

@@ -63,6 +63,9 @@ void connection_ftp_stop(void);
 bool connection_ftp_alive(void);
 /* Called from the launcher outside Settings. Never starts a pairing request. */
 void connections_maintain(uint32_t now);
+bool connections_in_use(void);
+void connections_sleep(bool sleeping);
+void connections_restore(void);
 static inline bool should_reconnect(const struct peer *p)
 {
     return p->saved && p->trusted && p->auto_connect && !p->connected &&

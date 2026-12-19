@@ -338,6 +338,7 @@ bool wb_sleeping(void) { return state.idle_blank || state.page == PAGE_SLEEP; }
 
 static void wake_screen(void)
 {
+    connections_sleep(false);
     if (!state.idle_blank) enter(PAGE_POWER);
     state.idle_blank = false;
     update_battery();
@@ -541,6 +542,7 @@ void wb_shutdown(void)
     if (state.page == PAGE_CONTROLLER) controller_leave();
     if (state.page == PAGE_UTILITY) utility_close();
     if (state.page == PAGE_CONNECTIONS) connections_leave();
+    connections_restore();
     if (state.page == PAGE_GAMES)
         games_leave();
     if (debug_page())
@@ -608,6 +610,7 @@ static void power_key(enum key key)
     } else if (state.row == SCREEN_SLEEP) {
         sound_stop();
         enter(PAGE_SLEEP);
+        connections_sleep(true);
     } else {
         state.confirm_power = state.row;
         state.row = 0;
@@ -919,6 +922,11 @@ void wb_tick(void)
         state.confirm_power || state.done || wb_play_pending()) {
         state.last_input = lv_tick_get();
     } else if (state.timeout && lv_tick_elaps(state.last_input) >= idle_seconds[state.timeout]*1000u) {
+        if (connections_in_use()) {
+            state.last_input = lv_tick_get();
+            return;
+        }
+        connections_sleep(true);
         state.idle_blank = true;
         sound_stop();
         render_view(PAGE_SLEEP, &(struct view){0}, state.battery);

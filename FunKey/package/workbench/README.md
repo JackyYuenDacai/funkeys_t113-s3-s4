@@ -38,8 +38,15 @@ Circle to go back, Options for Start and PS for the System Menu.
 
 Tap **Power** at the bottom of Home, or open **Settings → Power** or
 **System Menu → Power** in Startup. **Screen sleep** paints the OLED black
-and pauses launcher refreshes. Linux and wireless services stay awake.
-Tap the screen or press A to wake it. **Restart** and **Power off** default
+and pauses launcher refreshes. Both manual and idle sleep turn off Wi-Fi
+and Bluetooth. Linux keeps running. Tap the screen or press an onboard
+button to wake. A disconnected Bluetooth controller cannot wake Startup.
+The display and controls resume without waiting for the radios. Startup
+restores only radios that were on, in parallel, and immediately retries
+eligible Bluetooth auto-connect devices. Some controllers require a press
+of their own power button. Manual sleep interrupts Wi-Fi sessions.
+
+**Restart** and **Power off** default
 to Cancel. Eject shared storage on the PC and stop sharing before confirming.
 Linux syncs and shuts down through STM32 PMHID. The in-game overlay keeps
 its existing controls so you can save and return to Startup first.
@@ -49,7 +56,8 @@ Each press cycles through Off (default), 30 seconds, 1, 2, 5, 10 and
 30 minutes. The timer blanks the screen while Startup is idle. A tap or
 button press wakes the previous page without activating a control.
 Games, browser sessions, music playback, connection screens and busy
-file tools are exempt. This uses screen sleep and leaves Linux running.
+file tools are exempt. An established Wi-Fi SSH session on port 2222 also
+postpones idle sleep. A listening SSH server alone does not.
 
 The console login starts `t113boy-session` under `setsid` with standard
 streams redirected to `/dev/null`. Startup and its games leave the serial
@@ -574,3 +582,44 @@ To add a tool, give it a page ID in `src/wb.h`, a title and an entry in
 the `tools` catalogue in `src/launcher.c`. Snapshot pages can use
 `wb_inspect` in `src/inspect.c`. Streaming pages should bound reads per
 tick and release their descriptors when the user leaves.
+
+### Measuring sleep with the wireless radios on and off
+
+Use the serial console for this test. Wi-Fi drops twice. The profiler checks
+for a black 1080 × 1240 RGB565 framebuffer, a running Startup, at least 15%
+charge, both radios powered, Wi-Fi joined, and no active Wi-Fi SSH, FTP or
+Bluetooth sessions. It changes radio power temporarily, leaving Linux and
+the display mode alone. On a launcher that already turns off the radios in
+sleep, start with both radios enabled before sleep. Once asleep, run
+`sh /tmp/profile-sleep.sh restore` over UART to establish the on baseline.
+The test finishes with both radios on. Tap to leave sleep afterwards.
+
+Copy `tools/profile-sleep.sh` to /tmp on the handheld. For power measurement,
+disconnect external power and debug supplies, keep battery power and a
+non-powering serial connection, and let the gauge settle. From UART run
+
+```sh
+sh /tmp/profile-sleep.sh battery >/tmp/samples.csv 2>/tmp/events.log
+```
+
+With USB connected, use `usb` in place of `battery` for activity and wake
+timing only. The gauge sits on the cell side of the power path. Positive
+power measures battery charging. Neither its level nor the change in it
+measures total device power with external power present.
+
+Leave the unit untouched for about three minutes. The test discards the
+first six seconds after each transition, samples every two seconds for
+20 seconds and checks the radio state and display at each boundary.
+An exit handler and a separate 55-second timer attempt to restore both
+radios on failure. If needed, use the restore command above over UART.
+After five completed windows, copy the two files to the PC and run
+
+```sh
+python3 tools/summarize-sleep.py samples.csv events.log
+```
+
+The analyzer compares each off window with the mean of its two adjacent
+on windows. Interruption counts are activity indicators. The Bluetooth
+time is for adapter power, not peripheral reconnection. Wi-Fi readiness
+requires association and an IPv4 address. The radio toggle test does
+not measure display wake latency or include wake energy in steady draw.
