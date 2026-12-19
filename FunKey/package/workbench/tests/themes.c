@@ -75,10 +75,10 @@ static void test_matrix(int dir)
     assert(appearance_active()->atlas && appearance_icon(FONT_SHEET)->size==480);
     for (int i=0;i<ICON_COUNT;i++) assert(appearance_icon(i)->rgba);
     struct signals env={.hour=12,.battery=90};
-    assert(formula(a->dy,&env,&n) && n==4);
+    assert(formula(a->dy,&env,&n) && n==2);
     env.input=100;
     env.music=1;
-    assert(formula(a->dy,&env,&n) && n>10);
+    assert(formula(a->dy,&env,&n) && n>5);
     assert(formula(a->opacity,&env,&n) && n==95);
     env.hour=1;
     env.battery=10;
@@ -86,6 +86,11 @@ static void test_matrix(int dir)
     lv_area_t dirty;
     assert(motion_step(1000,80,false,PAGE_HOME,&dirty));
     assert(!motion_step(1001,80,false,PAGE_HOME,&dirty));
+    assert(motion_wait(1000,50)==33);
+    assert(motion_step(1033,80,false,PAGE_HOME,&dirty));
+    assert(motion_step(1066,80,false,PAGE_HOME,&dirty));
+    assert(motion_wait(1066,50)==34);
+    assert(!motion_step(1099,80,false,PAGE_HOME,&dirty));
     assert(dirty.x1==a->x && dirty.y2==a->y+a->height-1);
     lv_color_t pixels[1080*32]={0};
     lv_area_t strip={0,128,1079,159};

@@ -65,7 +65,7 @@ border=#6754A4
 shadow=#0E0825
 ```
 
-- **style** accepts wave, arcade or pocket.  **font** accepts smooth, pixel or atlas.
+- **style** accepts wave, arcade or pocket. **font** accepts smooth, pixel or atlas.
   The technical data views keep their fixed-width layout. **backdrop** also
   accepts flat for solid color. Use a short name of up to 47 UTF-8 bytes.
 - **wallpaper** matches the root entry wallpaper.png or wallpaper.jpg.
@@ -103,8 +103,7 @@ package falls back to Wave. Keep the original packages on the SD card.
 ## Packaged fonts
 
 Matrix uses the [open OCR-A font](https://sourceforge.net/projects/ocr-a-font/)
-by John Sauter (public domain). Its bold glyphs are embedded as a bitmap
-sheet. To use your own, set **font=atlas** and supply **icons/font.png**
+by John Sauter (public domain). Its bold glyphs supply the menu text, digital rain and wallpaper. To use your own, set **font=atlas** and supply **icons/font.png**
 as a 480 × 480 RGBA image. Put printable ASCII 32–126 in row-major order
 in 48 × 48 cells, ten per row. Put the ink inside the central 32 columns
 of each cell. The renderer uses alpha for coverage and the current text
@@ -131,21 +130,21 @@ width=1080
 height=1240
 grid=6
 size=24
-count=60
-trail=10
-fps=10
+count=52
+trail=8
+fps=30
 panel_opacity=56
 dx=0
-dy=4 index 5 % + random 3 % + input 14 / + music 4 * +
+dy=2 index 3 % + input 33 / + music 2 * +
 opacity=95 hour 6 < hour 21 > + 30 * - battery 20 < battery 0 > * 25 * -
-change=12 input 2 / + music 18 * +
+change=4 input 6 / + music 6 * +
 ```
 
 The rectangle uses display pixels measured from the upper left. Matrix
 animates the full display behind translucent cards. Panel opacity is a
 percentage from 0 to 100. Focused cards stay more opaque for contrast. A
 pack can choose any area inside 1080 × 1240. Larger areas cost more CPU.
-Choose 1–15 updates per second, 1–16 sprites per side, 4–48 pixels per
+Choose 1–30 updates per second, 1–16 sprites per side, 4–48 pixels per
 sprite, 1–64 particles and 1–12 sprites per trail. The product of count,
 trail and size squared must stay within 400,000 pixels.
 

@@ -910,7 +910,7 @@ static void music_controls(void)
 
 void render_animate(uint32_t now)
 {
-    if(current==PAGE_SLEEP || current==PAGE_COLORS || model.image) return;
+    if(current==PAGE_SLEEP || current==PAGE_COLORS || model.image) { motion_pause(); return; }
     lv_area_t dirty;
     if(motion_step(now,charge,model.playing,current,&dirty)) {
         if(pending && scene) {
@@ -919,6 +919,7 @@ void render_animate(uint32_t now)
             pending=false;
         }
         lv_obj_invalidate_area(lv_scr_act(),&dirty);
+        lv_refr_now(NULL);
     }
 }
 

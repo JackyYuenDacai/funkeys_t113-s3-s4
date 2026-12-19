@@ -21,6 +21,8 @@
 
 #include "lvgl.h"
 #include "wb.h"
+#include "motion.h"
+#include "appearance.h"
 #include "system_menu.h"
 #include "overlay.h"
 #include "gamepad.h"
@@ -482,6 +484,11 @@ static int run(struct pollfd *inputs, int *count)
         /* Bound the idle wait for nonblocking serial and CAN reads. */
         int wait = delay > 20 ? 20 : (delay ? (int)delay : 1);
         if (wb_sleeping()) wait = 250;
+        else if (appearance_motion()) {
+            if (clock_gettime(CLOCK_MONOTONIC,&ts)<0) goto fail;
+            uint32_t end=(uint32_t)ts.tv_sec*1000u+(uint32_t)ts.tv_nsec/1000000u;
+            wait=motion_wait(lv_tick_get()+end-now,wait);
+        }
         inputs[*count] = (struct pollfd){.fd = watch, .events = POLLIN};
         if (poll(inputs, *count + 1, wait) < 0) {
             if (errno == EINTR) continue;

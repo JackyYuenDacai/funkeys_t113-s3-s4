@@ -10,10 +10,19 @@ struct particle {
 };
 static struct particle particles[64];
 static struct animation rules;
-static uint32_t last,seed;
+static uint32_t deadline,seed;
+static unsigned remainder;
+
+int motion_wait(uint32_t now,int limit)
+{
+    if(!rules.count || !appearance_motion()) return limit;
+    int32_t left=(int32_t)(deadline-now);
+    return left<=0 ? 0 : LV_MIN(left,limit);
+}
 static int pulse,tick;
 
 void motion_input(void) { pulse=100; }
+void motion_pause(void) { rules.count=0; }
 
 static unsigned roll(unsigned limit)
 {
@@ -33,8 +42,16 @@ bool motion_step(uint32_t now,int battery,bool playing,enum page page,lv_area_t 
     if(!appearance_motion()) { rules.count=0; return false; }
     const struct animation *a=&appearance_active()->animation;
     bool init=memcmp(&rules,a,sizeof rules)!=0;
-    if(!init && now-last < 1000u/a->fps) return false;
-    last=now;
+    if(!init && (int32_t)(now-deadline)<0) return false;
+    /* Keep 33/33/34 ms cadence at 30 Hz, including rendering time.
+     * After a slow transition start fresh instead of replaying missed ticks. */
+    if(init || now-deadline>=1000u/a->fps) {
+        deadline=now;
+        remainder=0;
+    }
+    remainder+=1000;
+    deadline+=remainder/a->fps;
+    remainder%=a->fps;
     if(init) {
         rules=*a;
         seed=now^(uint32_t)time(NULL);
@@ -88,6 +105,8 @@ void motion_draw(lv_draw_ctx_t *ctx,const uint8_t *mask)
     lv_area_t bounds={a->x,a->y,a->x+a->width-1,a->y+a->height-1},clip;
     if(!_lv_area_intersect(&clip,&bounds,ctx->clip_area)) return;
     int cell=atlas->size/a->grid;
+    int sample[48];
+    for(int i=0;i<a->size;i++) sample[i]=i*cell/a->size;
     for(int i=0;i<a->count;i++) {
         const struct particle *p=&particles[i];
         int speed=LV_MAX(1,LV_MAX(LV_ABS(p->vx),LV_ABS(p->vy)));
@@ -100,9 +119,9 @@ void motion_draw(lv_draw_ctx_t *ctx,const uint8_t *mask)
             int sx=p->sprite[j]%a->grid*cell, sy=p->sprite[j]/a->grid*cell;
             for(int v=LV_MAX(y,clip.y1);v<=clip.y2 && v<y+a->size;v++) {
                 lv_color_t *row=(lv_color_t *)ctx->buf+(v-ctx->buf_area->y1)*lv_area_get_width(ctx->buf_area);
-                int offset=(sy+(v-y)*cell/a->size)*atlas->size+sx;
+                int offset=(sy+sample[v-y])*atlas->size+sx;
                 for(int u=LV_MAX(x,clip.x1);u<=clip.x2 && u<x+a->size;u++) {
-                    const unsigned char *c=atlas->rgba+4*(offset+(u-x)*cell/a->size);
+                    const unsigned char *c=atlas->rgba+4*(offset+sample[u-x]);
                     if(c[3]) {
                         int light=mask ? mask[v*WALL_W+u] : 100;
                         if(!light) continue;

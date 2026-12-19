@@ -24,7 +24,7 @@ void theme_builtin(struct theme *t,int index)
 static const struct { const char *key; size_t offset; int min,max,def; } rules[]={
     RULE(x,0,1079,510), RULE(y,0,1239,110), RULE(width,1,1080,570), RULE(height,1,1240,148),
     RULE(grid,1,16,1), RULE(size,4,48,20), RULE(count,1,64,20), RULE(trail,1,12,1),
-    RULE(fps,1,15,10), RULE(panel_opacity,0,100,100)
+    RULE(fps,1,30,10), RULE(panel_opacity,0,100,100)
 };
 static const struct {const char *key,*def; size_t offset;} expressions[]={
     {"dx","0",offsetof(struct animation,dx)}, {"dy","5",offsetof(struct animation,dy)},
