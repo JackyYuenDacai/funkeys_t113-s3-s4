@@ -71,9 +71,10 @@ if(WB_HOST_TEST)
         if(TARGET PkgConfig::THEME_LIBS)
             add_executable(wb-themes-check tests/themes.c src/formula.c src/motion.c src/appearance.c src/theme.c
                            src/theme_cache.c src/theme_pack.c src/skins.c src/storage.c)
-            target_compile_definitions(wb-themes-check PRIVATE WB_MOUNT=".")
+            target_compile_definitions(wb-themes-check PRIVATE WB_MOUNT="." WB_BUILTINS="${CMAKE_CURRENT_SOURCE_DIR}/examples")
             target_link_libraries(wb-themes-check PRIVATE wb_lvgl PkgConfig::THEME_LIBS)
-            add_test(NAME themes COMMAND wb-themes-check ${CMAKE_CURRENT_SOURCE_DIR}/examples/Matrix.t113theme)
+            add_test(NAME themes COMMAND wb-themes-check ${CMAKE_CURRENT_SOURCE_DIR}/examples/Matrix.t113theme
+                     ${CMAKE_CURRENT_SOURCE_DIR}/examples/Aurora.t113theme)
             if(TARGET PkgConfig::AGENT_GIO)
                 add_executable(wb-media-check tests/media.c src/formula.c src/music.c src/utilities.c
                                src/appearance.c src/theme.c src/theme_cache.c src/theme_pack.c

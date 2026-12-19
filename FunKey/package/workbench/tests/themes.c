@@ -59,6 +59,54 @@ static void test_package(int dir)
     assert(!pack_read(dir,"../sample.t113theme",&output,NULL));
 }
 
+static void test_wallpapers(int dir)
+{
+    static const char *const names[]={"Wave","Arcade","Pocket","Aurora"};
+    lv_area_t full={0,0,WALL_W-1,WALL_H-1}, dirty;
+    size_t bytes=WALL_W*WALL_H*sizeof(lv_color_t);
+    g_autofree lv_color_t *first=g_malloc(bytes), *second=g_malloc(bytes);
+    lv_draw_ctx_t ctx={.buf_area=&full,.clip_area=&full};
+
+    appearance_init();
+    for(int i=0;i<4;i++) {
+        appearance_open();
+        appearance_change(i==3 ? appearance_move(2,1) : i,0);
+        assert(!strcmp(appearance_active()->name,names[i]));
+        assert(appearance_motion() && appearance_icon(PARTICLES)->rgba);
+        assert(appearance_active()->animation.fps==30);
+        assert(!!appearance_wallpaper()==(i==3));
+        motion_pause();
+        assert(motion_step(0,90,false,PAGE_HOME,&dirty));
+        assert(!dirty.x1 && !dirty.y1 && dirty.x2==full.x2 && dirty.y2==full.y2);
+        ctx.buf=memset(first,0,bytes);
+        motion_draw(&ctx,NULL);
+        assert(motion_step(34,90,false,PAGE_SETTINGS,&dirty));
+        ctx.buf=memset(second,0,bytes);
+        motion_draw(&ctx,NULL);
+        assert(memcmp(first,second,bytes));
+        appearance_change(MOTION_ROW,0);
+        assert(!motion_step(68,90,false,PAGE_HOME,&dirty));
+        appearance_change(MOTION_ROW,0);
+        appearance_change(EXPORT_ROW,0);
+        struct theme copy;
+        struct artwork assets={0};
+        assert(pack_read(dir,"Custom-01.t113theme",&copy,&assets));
+        assert(assets.icons[PARTICLES].rgba && assets.wall);
+        assert(!strcmp(copy.animation.dx,appearance_active()->animation.dx));
+        artwork_free(&assets);
+        assert(!unlinkat(dir,"Custom-01.t113theme",0));
+        appearance_leave();
+        appearance_free();
+        appearance_init();
+        assert(appearance_motion() && !strcmp(appearance_active()->name,names[i]));
+        printf("%s animation and restore passed\n",names[i]);
+    }
+    appearance_free();
+    assert(!unlinkat(dir,"Aurora.t113theme",0));
+    assert(!unlink("FunKey/workbench/appearance-v1"));
+    assert(!unlink("FunKey/workbench/motion-v1"));
+}
+
 static void test_matrix(int dir)
 {
     int n;
@@ -135,7 +183,10 @@ int main(int argc,char **argv)
 {
     g_autofree char *matrix=NULL;
     size_t length=0;
-    if(argc==2) assert(g_file_get_contents(argv[1],&matrix,&length,NULL));
+    if(argc>=2) assert(g_file_get_contents(argv[1],&matrix,&length,NULL));
+    g_autofree char *aurora=NULL;
+    size_t size=0;
+    if(argc>=3) assert(g_file_get_contents(argv[2],&aurora,&size,NULL));
     char root[]="/tmp/t113-themes-XXXXXX";
     if(access("/dev/shm",W_OK)==0) {
         char shm[]="/dev/shm/t113-themes-XXXXXX";
@@ -146,6 +197,10 @@ int main(int argc,char **argv)
     assert(!mkdir("Theme",0700));
     int dir=open("Theme",O_RDONLY|O_DIRECTORY);
     assert(dir>=0);
+    if(aurora) {
+        assert(g_file_set_contents("Theme/Aurora.t113theme",aurora,size,NULL));
+        test_wallpapers(dir);
+    }
     test_package(dir);
     appearance_init();
     appearance_open();

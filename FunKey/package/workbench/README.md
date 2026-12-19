@@ -60,8 +60,9 @@ boot continues to the existing launcher. Menu or Esc also exits.
 
 ## Appearance
 
-Open **Settings → Appearance** for Wave, Arcade, Pocket, wallpaper previews,
-motion, export and reload. The active theme follows you through submenus and the in-game System Menu. See [theme packages](THEMES.md) for editing, loading
+Open **Settings → Appearance** to select a theme, preview wallpapers,
+export a pack or reload changes. **Motion** controls the animated
+backgrounds in Wave, Arcade, Pocket, Aurora and Matrix. The active theme follows you through submenus and the in-game System Menu. See [theme packages](THEMES.md) for editing, loading
 and caching portable designs.
 
 ![Wave, Arcade and Pocket on Home and Power](examples/themes.jpg)

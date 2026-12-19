@@ -131,6 +131,24 @@ uint16_t *decode_picture(unsigned char *data,size_t len,int *width,int *height)
     return out;
 }
 #define THEMES WB_MOUNT "/Theme"
+#ifndef WB_BUILTINS
+#define WB_BUILTINS "/usr/share/t113boy/builtin"
+#endif
+
+/* Keep the original three profile IDs and swatches. Their small packs live
+ * on rootfs so they also work while the PC owns the SD card. */
+static void load_builtin(int index,struct theme *style,struct artwork *assets)
+{
+    theme_builtin(style,index);
+    int dir=open(WB_BUILTINS,O_RDONLY|O_DIRECTORY|O_NOFOLLOW|O_CLOEXEC);
+    if(dir<0) return;
+    char name[64];
+    snprintf(name,sizeof name,"%s.t113theme",style->name);
+    struct theme candidate;
+    if(pack_read(dir,name,&candidate,assets)) *style=candidate;
+    close(dir);
+}
+
 static int skipped;
 static bool pack_name(const char *name)
 {
@@ -239,19 +257,21 @@ static void preview(const char *name,bool reload,bool save_cache)
 static void restore(bool reload)
 {
     struct theme candidate;
-    theme_builtin(&candidate,saved.theme);
 #ifndef WB_PC
     struct artwork assets={0};
-    if(*saved.package && !load_package(saved.package,&candidate,&assets,reload)) {
+    if(!*saved.package) load_builtin(saved.theme,&candidate,&assets);
+    else if(!load_package(saved.package,&candidate,&assets,reload)) {
         if(reload) {
             strcpy(message,"Invalid package. Kept current theme.");
             return;
         }
-        theme_builtin(&candidate,0);
+        load_builtin(WAVE,&candidate,&assets);
         strcpy(message,"Theme unavailable. Using Wave.");
     }
     artwork_free(&art);
     art=assets;
+#else
+    theme_builtin(&candidate,saved.theme);
 #endif
     active=candidate;
     preview(saved.file,reload,true);
@@ -400,10 +420,12 @@ void appearance_change(int row,int direction)
 #ifndef WB_PC
     struct theme candidate;
     struct artwork assets={0};
-    if(row!=WALLPAPER_ROW && *next.package &&
-       !load_package(next.package,&candidate,&assets,false)) {
-        strcpy(message,"Package unavailable or invalid");
-        return;
+    if(row!=WALLPAPER_ROW) {
+        if(!*next.package) load_builtin(next.theme,&candidate,&assets);
+        else if(!load_package(next.package,&candidate,&assets,false)) {
+            strcpy(message,"Package unavailable or invalid");
+            return;
+        }
     }
     if(wb_settings_write(PROFILE,&next,sizeof next)) {
         artwork_free(&assets);
@@ -417,8 +439,7 @@ void appearance_change(int row,int direction)
     } else {
         artwork_free(&art);
         art=assets;
-        if(*next.package) active=candidate;
-        else theme_builtin(&active,next.theme);
+        active=candidate;
     }
 #else
     theme_builtin(&active,next.theme);

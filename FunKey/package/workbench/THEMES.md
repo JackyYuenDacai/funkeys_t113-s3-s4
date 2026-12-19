@@ -2,8 +2,29 @@
 
 Open **Settings → Appearance**. The top row shows three themes per page.
 Tap a theme to apply it, or use Left and Right and press A. The check mark
-identifies the active theme. Wave has rounded controls and blue ribbons.
-Arcade has pixel lettering and a sunset landscape. Pocket uses an LCD grid.
+identifies the active theme. All five bundled themes animate across the
+full display at a target of 30 updates per second. Use **Motion** to pause
+or resume all wallpapers without changing the selected theme.
+
+| Theme | Motion |
+| --- | --- |
+| [Wave](examples/Wave.t113theme) | Bubbles rise and sway over blue ribbons. |
+| [Arcade](examples/Arcade.t113theme) | Pixel shooting stars cross the sunset. |
+| [Pocket](examples/Pocket.t113theme) | Leaves drift down the green LCD grid. |
+| [Aurora](examples/Aurora.t113theme) | Lights shimmer and float across the northern sky. |
+| [Matrix](examples/Matrix.t113theme) | Streams of OCR-A characters fall behind the controls. |
+
+![Wave, Arcade, Pocket and Aurora on Home and Settings](examples/motion.jpg)
+
+Wave, Arcade and Pocket load their small packs from
+`/usr/share/t113boy/builtin` so they work during USB sharing. If the
+pack is unavailable, the original still design remains usable. Choose
+**Export** to get an editable copy in `Theme/` with the scenery, sprite
+sheet and movement formulas. Give it a new name before loading it.
+
+Aurora and Matrix are copied to `Theme/` when Startup first creates the
+folder. If you have an older still Aurora, save a copy of any edits before
+replacing it with the linked pack and choosing **Reload**.
 
 ## Load a theme
 
