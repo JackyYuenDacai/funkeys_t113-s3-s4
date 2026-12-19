@@ -1,7 +1,7 @@
 # Miyoo64 on T113Boy
 
 Open **Games → Browse ROMs → Nintendo 64** in Startup. Copy extracted US ROMs
-into the shared `N64/` folder. Each of the 16 ports needs a specific revision.
+into the shared `N64/` folder. Each of the 16 bundled ports needs a specific revision.
 The folder's README lists the canonical hashes. ZIP archives stay hidden.
 The scanner uses extensions for speed. The launcher verifies the file content
 at launch, accepting z64, v64 and n64 byte order regardless of the file name.
@@ -38,14 +38,7 @@ Do not commit ROMs, generated game assets or binaries.
 
 A mapping in `ports.inc` needs a corresponding runnable ARM port. For example,
 [Dr. Mario 64](https://github.com/mr-finster/miyoo64/tree/main/dr-mario-64)
-uses static recompilation and software graphics. A candidate for Kirby 64
-is to test the [US game configuration](https://github.com/Kirby64Ret/Kirby64Recomp/blob/dev/NK4E.toml)
-and symbols against that runtime. This requires adapting the thread scheduler,
-overlay loading, display lists, audio tasks and cartridge saves. The desktop
-[Kirby64Recomp build](https://github.com/Kirby64Ret/Kirby64Recomp/blob/dev/CMakeLists.txt)
-uses RT64. The [HALBERD PC build](https://github.com/JR3DFUL/HALBERD/blob/main/Makefile.pc)
-targets a 64-bit host. Neither is included in this package.
-
-Start with an isolated test of boot and the first displayed title frame. Check
-the transition into a level, controller input, sound, save/reload and memory
-usage on the board before adding the game to the supported list.
+uses static recompilation and software graphics. The optional [Kirby 64 US port](kirby64/README.md#optional-private-handheld-build)
+uses a separate local build. The launcher returns the unsupported-game
+status if its executable is absent. The release archive and its 16 bundled
+programs remain unchanged.

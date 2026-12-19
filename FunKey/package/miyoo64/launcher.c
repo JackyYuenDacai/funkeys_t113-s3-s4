@@ -17,6 +17,8 @@ enum { UNSUPPORTED = 43, FAILED = 44 };
 struct port { const char *sha1, *folder, *exe, *prefix; };
 static const struct port ports[] = {
 #include "ports.inc"
+    /* Optional, built locally with the matching US cartridge. */
+    {"6cea2d46b929a3bb347b060a77fccc83526fb855", "Kirby64", "kirby64", "DRM"},
 };
 
 /* Identify the exact revision expected by each native port. Keep the
@@ -121,6 +123,14 @@ int main(int argc, char **argv)
     snprintf(dir, sizeof(dir), SAVES "/%s", p->folder);
     snprintf(data, sizeof(data), "%s/data", dir);
     snprintf(exe, sizeof(exe), LIB "/%s/%s", p->folder, p->exe);
+    if (!strcmp(p->folder, "Kirby64")) {
+        if (access(exe, X_OK)) return UNSUPPORTED;
+        env("DRM_SAVE_DIR", data);
+        env("DRM_INTRES", "100");
+        env("DRM_DYNRES", "0");
+        env("DRM_2DBILIN", "0");
+        env("DRM_CPUDRAW", "0");
+    }
     if (access(exe, X_OK) || make_dir(SAVES) || make_dir(dir) || chdir(dir) ||
         make_dir("data") || recipe(p, "recipes.bin") || recipe(p, "embedded.bin") ||
         recipe(p, "mm_recipes.bin") || recipe(p, "hm64_recipes.bin") ||
