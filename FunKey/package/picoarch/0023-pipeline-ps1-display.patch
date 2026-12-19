@@ -1,0 +1,25 @@
+Pace repeated PS1 frames and use the Startup launch screen without a second software-scaled message.
+
+--- a/main.c
++++ b/main.c
+@@ -592,4 +592,8 @@
+ 
+ static void show_startup_message(void) {
++	/* Startup already draws a launch screen. A second PS1 message forces
++	 * three seconds of software scaling during checkpoint restore. */
++	if (!strcmp(core_name, "pcsx_rearmed") && getenv("T113BOY_LAUNCH_FRAME"))
++		return;
+ 	const struct core_override *override = get_overrides();
+ 	if (override && override->startup_msg) {
+--- a/plat_sdl.c
++++ b/plat_sdl.c
+@@ -310,4 +310,9 @@
+ 	static uint64_t next_frame_time_us = 0;
+ 
++	/* The PS1 core may repeat the last image. Advance its emulation
++	 * clock even when there is no new page to display. */
++	if (!frame_dirty && de.active && flip.thread)
++		de_due();
++
+ 	if (frame_dirty) {
+ 		if (de.active) {

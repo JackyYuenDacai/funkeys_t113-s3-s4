@@ -70,6 +70,53 @@ static void de_prepare_fbcon(void)
     close(fd);
 }
 
+/* Only the ioctl runs off-thread. Never reuse the old front page until
+ * the driver has finished its vblank wait. There is at most one job. */
+static struct {
+    SDL_Thread *thread;
+    SDL_sem *submit, *done;
+    struct fb_var_screeninfo pan;
+    bool pending, stop;
+    int result;
+    uint64_t completed;
+} flip;
+
+static int de_worker(void *unused)
+{
+    for (;;) {
+        SDL_SemWait(flip.submit);
+        if (flip.stop) return 0;
+        flip.result = ioctl(de.fd, FBIOPAN_DISPLAY, &flip.pan);
+        flip.completed = de_time();
+        SDL_SemPost(flip.done);
+    }
+}
+
+static bool de_wait(void)
+{
+    if (!flip.pending) return true;
+    SDL_SemWait(flip.done);
+    flip.pending = false;
+    if (flip.result < 0) return false;
+    de.front = de.back;
+    de.last = flip.completed;
+    if (de.stats) de.flips++;
+    return true;
+}
+
+static void de_stop_worker(void)
+{
+    if (flip.thread) {
+        de_wait();
+        flip.stop = true;
+        SDL_SemPost(flip.submit);
+        SDL_WaitThread(flip.thread, NULL);
+    }
+    if (flip.submit) SDL_DestroySemaphore(flip.submit);
+    if (flip.done) SDL_DestroySemaphore(flip.done);
+    memset(&flip, 0, sizeof(flip));
+}
+
 static bool de_open(void)
 {
     if (getenv("PICOARCH_NO_DE") || access("/dev/disp", F_OK))
@@ -87,6 +134,13 @@ static bool de_open(void)
     de.mode = v;
     de.fd = fd;
     de.stats = getenv("PICOARCH_STATS") != NULL;
+    if (!strcmp(core_name, "pcsx_rearmed") && !getenv("PICOARCH_SYNC_PAN")) {
+        flip.submit = SDL_CreateSemaphore(0);
+        flip.done = SDL_CreateSemaphore(0);
+        if (flip.submit && flip.done)
+            flip.thread = SDL_CreateThread(de_worker, NULL);
+        if (!flip.thread) de_stop_worker();
+    }
     return true;
 fail:
     close(fd);
@@ -96,6 +150,7 @@ fail:
 static void de_fullscreen(void)
 {
     if (!de.active) return;
+    de_wait();
     if (ioctl(de.fd, FBIOPAN_DISPLAY, &de.mode) < 0)
         PA_WARN("Could not restore the full framebuffer crop\n");
     de.active = false;
@@ -108,6 +163,7 @@ static void de_close(void)
 {
     if (de.fd < 0) return;
     de_fullscreen();
+    de_stop_worker();
     munmap(de.map, 2 * T113_PAGE_BYTES);
     close(de.fd);
     de.fd = -1;
@@ -148,6 +204,11 @@ static bool de_draw(const void *data, unsigned w, unsigned h, size_t pitch)
     }
     struct t113_view v;
     if (!t113_viewport(w, h, ax, ay, &v)) return false;
+    if (!de_wait()) {
+        PA_WARN("T113 DE pan failed, using software scaling\n");
+        de_close();
+        return false;
+    }
     if (!de.active || w != de.width || h != de.height ||
         v.w != de.view.w || v.h != de.view.h) {
         de.active = true;
@@ -179,6 +240,15 @@ static bool de_due(void)
         de.next = 0;
         return now - de.last >= T113_REFRESH_US;
     }
+    if (flip.thread) {
+        if (!de.next || now > de.next + 50000 || de.next > now + 50000)
+            de.next = now;
+        if (de.next > now) usleep(de.next - now);
+        de.next += frame_time;
+        /* Keep the audio clock running when the panel falls behind.
+         * Skip a submission only if the last pan just completed. */
+        return now <= de.next || now >= de.last + T113_REFRESH_US / 2;
+    }
     if (frame_rate >= 59.0 && frame_rate <= 59.2) return true;
     if (!de.next || now > de.next + 100000 || de.next > now + 100000)
         de.next = now;
@@ -202,6 +272,12 @@ static bool de_present(void)
     pan.xres = de.view.w;
     pan.yres = de.view.h;
     pan.yoffset = de.back * SCREEN_HEIGHT;
+    if (flip.thread && !de.verify) {
+        flip.pan = pan;
+        flip.pending = true;
+        SDL_SemPost(flip.submit);
+        return true;
+    }
     if (ioctl(de.fd, FBIOPAN_DISPLAY, &pan) < 0) return false;
     de.front = de.back;
     de.last = de_time();
