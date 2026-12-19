@@ -1,0 +1,429 @@
+#include "preferences.h"
+#include "appearance.h"
+#include "wb.h"
+#include "games.h"
+#include "render.h"
+#include "utilities.h"
+#include "connections.h"
+#include "lvgl.h"
+#include "wb_can.h"
+#include "wb_serial.h"
+
+#ifdef NDEBUG
+#undef NDEBUG
+#endif
+#include <assert.h>
+#include <stdio.h>
+#include <string.h>
+
+/* Exercise the real controller, debug setup and LVGL renderer. Only device
+ * services are stubbed. No window, filesystem or hardware needed. */
+static unsigned pixels, passes, scans, reads, frame;
+static enum page inspected;
+static int restarts, shutdowns;
+static bool accept_power;
+const char *wb_request_power(bool restart)
+{
+    if (restart) ++restarts;
+    else ++shutdowns;
+    return accept_power ? NULL : "USB storage shared";
+}
+static lv_color_t strip[1080 * 32];
+
+static void flush(lv_disp_drv_t *drv, const lv_area_t *a, lv_color_t *p)
+{
+    assert(a->x1 >= 0 && a->x2 < 1080 && a->y1 >= 0 && a->y2 < 1240);
+    int count = lv_area_get_size(a);
+    assert(count > 0 && count <= 1080 * 32);
+    pixels += count;
+    passes++;
+    for (int i = 0; i < count; i++) {
+        if (wb_sleeping()) assert(!p[i].full);
+        frame = frame * 33u + p[i].full;
+    }
+    lv_disp_flush_ready(drv);
+}
+
+int wb_can_list(struct wb_can_link *links, size_t cap)
+{
+    (void)links; (void)cap;
+    scans++;
+    return 0;
+}
+int wb_serial_list(struct wb_serial_port *p, size_t cap)
+{
+    assert(cap >= 1);
+    *p = (struct wb_serial_port){"ttyS0", "Console", false};
+    scans++;
+    return 1;
+}
+int wb_can_start(const struct wb_can_link *link, unsigned b) { (void)link; (void)b; assert(0); return -1; }
+int wb_can_open(const struct wb_can_link *link) { (void)link; assert(0); return -1; }
+int wb_can_filter(int fd, int id) { (void)fd; (void)id; assert(0); return -1; }
+int wb_can_read(int fd, struct wb_can_frame *f) { (void)fd; (void)f; assert(0); return -1; }
+int wb_serial_open(const char *name, unsigned b) { (void)name; (void)b; assert(0); return -1; }
+int wb_serial_read(void *p, size_t n) { (void)p; (void)n; assert(0); return -1; }
+int wb_serial_write(const void *p, size_t n) { (void)p; (void)n; assert(0); return -1; }
+void wb_serial_close(void) { assert(0); }
+const char *wb_serial_error(void) { return "Unavailable"; }
+static int mock_controller = -1;
+int controller_battery(void) { return mock_controller; }
+const char *wb_library_directory(void) { return NULL; }
+int wb_play(const struct wb_emulator *emu, const char *rom, char *err, size_t n)
+{
+    (void)emu; (void)rom; (void)err; (void)n;
+    assert(0);
+    return -1;
+}
+int wb_save_log(const char *prefix, const char *p, size_t n)
+{
+    (void)prefix; (void)p; (void)n;
+    assert(0);
+    return -1;
+}
+int wb_logs(char lines[][WB_COLS], int cap)
+{
+    assert(cap > 0);
+    strcpy(lines[0], "capture.txt");
+    return 1;
+}
+int wb_read_log(const char *name, char lines[][WB_COLS], int cap)
+{
+    assert(!strcmp(name, "capture.txt") && cap > 0);
+    strcpy(lines[0], "CAN capture");
+    reads++;
+    return 1;
+}
+int wb_inspect(enum page page, char lines[][WB_COLS], int cap)
+{
+    inspected = page;
+    for (int i = 0; i < cap; i++) snprintf(lines[i], WB_COLS, "Test line %d", i);
+    return cap;
+}
+
+static void press(enum key key)
+{
+    wb_key(key);
+    lv_tick_inc(30);
+    wb_tick();
+    lv_refr_now(NULL);
+}
+
+static void bluetooth_keypad(void)
+{
+    wb_tap(150, 500); /* Settings -> Bluetooth */
+    wb_tick();
+    wb_tap(220, 320+2*121); /* Scan */
+    wb_tick();
+    wb_tap(220, 320+4*121); /* Legacy PIN speaker */
+    wb_tap(220, 320);       /* Pair and connect */
+    wb_tick();
+    lv_refr_now(NULL);
+    assert(connection_prompt().kind == PAIR_PIN);
+    wb_tap(365, 365); /* gap between the first two buttons */
+    wb_tap(190, 365+4*148); /* ABC */
+    struct view letters = {0};
+    connections_view(&letters);
+    assert(letters.keyboard && !letters.number_pad);
+    wb_tap(730, 365+4*148); /* 123 on the eight-column keyboard */
+    wb_tap(530, 365+3*148); /* 0 */
+    wb_tap(530, 365+3*148); /* 0 */
+    wb_tap(190, 365+148);   /* 4 */
+    wb_tap(530, 365);       /* 2 */
+    wb_tap(870, 365+3*148); /* Pair */
+    wb_tick();
+    lv_refr_now(NULL);
+    struct view list = {0};
+    connections_view(&list);
+    assert(!list.keyboard && !strcmp(list.cards[4].tag, "Connected"));
+    press(WB_B);
+}
+
+static bool simulated_power(enum service service, enum operation op, bool enable)
+{
+    struct connections status;
+    connection_start(&(struct request){.service=service, .op=op, .enable=enable});
+    assert(connection_poll(&status));
+    return status.powered;
+}
+
+static void power_menu(void)
+{
+    wb_init();
+    assert(simulated_power(WIFI, POWER, true));
+    assert(!simulated_power(BLUETOOTH, POWER, false));
+    wb_tap(380, 1182); /* Home footer */
+    wb_tap(200, 490);
+    pixels = 0;
+    lv_refr_now(NULL);
+    assert(wb_sleeping() && pixels == 1080 * 1240);
+    assert(!simulated_power(WIFI, STATUS, false));
+    assert(!simulated_power(BLUETOOTH, STATUS, false));
+    pixels = 0;
+    lv_tick_inc(6000);
+    wb_tick();
+    lv_refr_now(NULL);
+    assert(!pixels);
+    wb_tap(200, 490); /* Wake only, no click-through */
+    assert(simulated_power(WIFI, STATUS, false));
+    assert(!simulated_power(BLUETOOTH, STATUS, false));
+    assert(!wb_sleeping());
+    press(WB_A);
+    assert(wb_sleeping());
+    press(WB_A);
+    assert(!wb_sleeping());
+    for (int i = 1; i <= 2; ++i) {
+        wb_tap(192+i*348, 490);
+        wb_tap(192+i*348, 490);
+        press(WB_A); /* Cancel by default */
+        assert(!restarts && !shutdowns);
+    }
+    press(WB_B);
+    wb_system_menu();
+    press(WB_UP); press(WB_A); /* System Menu -> Power */
+    press(WB_DOWN); press(WB_A);
+    press(WB_DOWN); press(WB_B); /* Cancel despite selection */
+    assert(!restarts && !shutdowns);
+    press(WB_A); press(WB_DOWN); press(WB_A);
+    assert(restarts == 1 && !shutdowns && !wb_done());
+    press(WB_B);
+    wb_tap(820, 740); /* Settings */
+    wb_tap(770, 1010);
+    wb_tap(890, 490);
+    accept_power = true;
+    wb_tap(820, 925);
+    wb_system_menu();
+    press(WB_A);
+    wb_tap(820, 925);
+    assert(restarts == 1 && shutdowns == 1 && !wb_done());
+    wb_shutdown();
+}
+
+int main(void)
+{
+    lv_disp_drv_t drv;
+    lv_disp_draw_buf_t buffer;
+    lv_init();
+    lv_disp_draw_buf_init(&buffer, strip, NULL, 1080 * 32);
+    lv_disp_drv_init(&drv);
+    drv.draw_buf = &buffer;
+    drv.hor_res = 1080;
+    drv.ver_res = 1240;
+    drv.flush_cb = flush;
+    assert(lv_disp_drv_register(&drv));
+    wb_enable_touch();
+    wb_init();
+    lv_refr_now(NULL);
+    assert(pixels == 1080 * 1240 && passes >= 39 && frame);
+    pixels = 0;
+    wb_tick();
+    lv_refr_now(NULL);
+    assert(!pixels);
+    /* A controller battery change only redraws the header. */
+    for (int i = 0; i < 3; ++i) {
+        mock_controller = (int[]){100, 10, -1}[i];
+        lv_tick_inc(5000);
+        wb_tick();
+        lv_refr_now(NULL);
+        assert(pixels && pixels < 1080 * 110);
+        pixels = 0;
+    }
+    press(WB_RIGHT);
+    assert(pixels > 0 && pixels < 1080 * 1240 / 2);
+    assert(render_tile_at(820,420)==HOME_UTILITIES && render_tile_at(530,420)<0);
+    press(WB_A);
+    assert(render_tile_at(540,266)==WEB_BROWSER);
+    assert(render_tile_at(900,404)==WEB_BROWSER);
+    assert(render_tile_at(135,1010)==MUSIC);
+    assert(render_tile_at(900,1010)==MUSIC);
+    pixels = 0;
+    wb_tap(540,266);
+    assert(wb_play_pending());
+    lv_refr_now(NULL);
+    assert(pixels == 1080 * 1240);
+    wb_play_selected();
+    assert(!wb_play_pending());
+    press(WB_DOWN); press(WB_UP); press(WB_RIGHT); press(WB_A);
+    assert(wb_play_pending());
+    wb_play_selected();
+    wb_tap(800,1010);
+    struct view page = {0};
+    utility_view(&page);
+    assert(page.music && render_row_at(540,405)==1 && render_row_at(540,303)<0);
+    press(WB_B); press(WB_B);
+    wb_tap(540,1010);
+    games_view(&page);
+    assert(!strcmp(page.title,"Recently played"));
+    press(WB_B);
+    assert(render_tile_at(160,740)==HOME_TOOLS);
+    wb_tap(160,740);
+    press(WB_DOWN); press(WB_A); press(WB_A); /* reserved UART */
+    assert(scans == 1);
+    press(WB_B);
+    wb_tap(534, 340); /* gutter */
+    assert(scans == 1 && !wb_done());
+    wb_tap(134, 330);
+    assert(scans == 2);
+    wb_tap(966, 1191); /* on-screen B */
+    press(WB_DOWN); press(WB_DOWN); press(WB_A);
+    assert(inspected == PAGE_I2C);
+    press(WB_B); press(WB_DOWN); press(WB_A);
+    assert(inspected == PAGE_GPIO);
+    press(WB_B); press(WB_DOWN); press(WB_A); press(WB_A);
+    assert(reads == 1);
+    press(WB_B); press(WB_B); press(WB_B);
+    press(WB_START);
+    press(WB_DOWN);
+    press(WB_A);
+    assert(inspected == PAGE_DISPLAY);
+    press(WB_B); press(WB_DOWN); press(WB_A);
+    assert(inspected == PAGE_SYSTEM);
+    press(WB_B); press(WB_DOWN); press(WB_A); press(WB_B);
+    press(WB_DOWN); press(WB_A); press(WB_UP); press(WB_B);
+    press(WB_B); press(WB_RIGHT); press(WB_A);
+    press(WB_DOWN); press(WB_A); /* Bluetooth, formerly the boot selector */
+    struct view connection = {0};
+    connections_view(&connection);
+    assert(!strcmp(connection.title,"Bluetooth") && !wb_done());
+    press(WB_B);
+    wb_system_menu();
+    press(WB_B); /* Resume the same Settings row */
+    wb_tap(770, 320);
+    press(WB_A);
+    assert(!preferences.enabled);
+    press(WB_A); press(WB_DOWN); press(WB_RIGHT);
+    assert(preferences.enabled && preferences.binding[SWIPE_UP] == LOUDER);
+    wb_tap(840,975);
+    wb_tap(410,320);
+    assert(preferences.binding[TWO_UP] == SYSTEM_MENU);
+    wb_tap(840,975);
+    wb_tap(410,850);
+    assert(preferences.binding[THREE_HOLD] == SYSTEM_MENU);
+    wb_tap(150,975);
+    wb_tap(150,975);
+    press(WB_B); press(WB_DOWN); press(WB_A);
+    press(WB_LEFT);
+    assert(preferences.move == SILENT);
+    wb_tap(150, 452);
+    assert(preferences.open == SILENT);
+    press(WB_DOWN); press(WB_LEFT);
+    assert(preferences.level == 2);
+    press(WB_DOWN); press(WB_A); press(WB_DOWN); press(WB_A);
+    press(WB_B);
+    bluetooth_keypad();
+    press(WB_B); press(WB_LEFT); press(WB_UP); press(WB_A);
+    assert(!wb_done());
+    press(WB_DOWN); press(WB_A); /* Empty recently played */
+    wb_tap(220, 308); /* Back to library */
+    press(WB_UP);
+    page=(struct view){0};
+    games_view(&page);
+    assert(!page.lines[4][0] && !strcmp(page.lines[3],"Emulators"));
+    wb_tap(220, 320+4*121); /* Old launcher tile is inert. */
+    assert(!wb_done() && !wb_resume_requested());
+    press(WB_UP); press(WB_A); /* Wrap to Emulators */
+    page=(struct view){0};
+    games_view(&page);
+    assert(!wb_done() && !wb_resume_requested() && !strcmp(page.title,"Emulators"));
+    wb_shutdown();
+    wb_init();
+    wb_game_menu(true, false);
+    press(WB_UP); /* last item delegates to the native menu */
+    press(WB_A);
+    assert(wb_done() && wb_native_requested());
+    wb_shutdown();
+    wb_init();
+    wb_game_menu(false, false);
+    wb_tap(200, 901); /* no legacy shortcut on DraStic */
+    assert(!wb_done() && !wb_native_requested());
+    wb_system_menu();
+    assert(wb_done() && !wb_native_requested());
+    wb_shutdown();
+    wb_init();
+    wb_game_menu(true, true);
+    press(WB_UP); press(WB_A); /* Return to startup */
+    press(WB_A); /* defaults to Cancel */
+    assert(!wb_done() && !wb_return_requested());
+    press(WB_A); press(WB_B);
+    press(WB_LEFT); press(WB_A); /* Emulator menu still available */
+    assert(wb_done() && wb_native_requested() && !wb_return_requested());
+    wb_shutdown();
+    for (int legacy = 0; legacy <= 1; ++legacy) {
+        wb_init();
+        wb_game_menu(legacy, true);
+        wb_tap(840, 912);
+        wb_tap(840, 912); /* repeating tap cannot exit */
+        assert(!wb_done() && !wb_return_requested());
+        wb_tap(840, 612);
+        assert(wb_done() && wb_return_requested() && !wb_native_requested());
+        wb_shutdown();
+    }
+    wb_init();
+    wb_game_menu(true, true);
+    press(WB_UP); press(WB_A);
+    wb_system_menu();
+    assert(wb_done() && !wb_return_requested());
+    wb_shutdown();
+    wb_init();
+    wb_tap(820,740);
+    wb_tap(350,1030);
+    wb_tap(550,358);
+    assert(appearance_active()->style==ARCADE);
+    press(WB_RIGHT); press(WB_A);
+    assert(appearance_active()->style==POCKET);
+    wb_tap(230,358);
+    assert(appearance_active()->style==WAVE);
+    wb_tap(800,544);
+    wb_tap(956,972);
+    press(WB_B); press(WB_B);
+    int value=picture_level();
+    wb_system_menu();
+    wb_tap(950,678);
+    assert(picture_level()>value);
+    wb_tap(101,678);
+    assert(picture_level()==value);
+    press(WB_B);
+    wb_shutdown();
+    wb_init();
+    wb_shortcut('P');
+    assert(simulated_power(BLUETOOTH, POWER, true));
+    assert(simulated_power(WIFI, POWER, true));
+    wb_tap(420,1010); /* Enable 30-second idle sleep. */
+    lv_tick_inc(29999); wb_tick();
+    assert(!wb_sleeping());
+    press(WB_B);
+    lv_tick_inc(25000); wb_tick();
+    assert(!wb_sleeping());
+    lv_tick_inc(5001); wb_tick(); lv_refr_now(NULL);
+    assert(wb_sleeping());
+    assert(!simulated_power(BLUETOOTH, STATUS, false));
+    assert(!simulated_power(WIFI, STATUS, false));
+    wb_tap(800,420); /* Wake without opening Utilities. */
+    assert(simulated_power(BLUETOOTH, STATUS, false));
+    assert(simulated_power(WIFI, STATUS, false));
+    assert(!wb_sleeping() && render_tile_at(820,420)==HOME_UTILITIES);
+    wb_shortcut('S');
+    wb_tap(200,838);
+    wb_tick();
+    struct view ssh={0};
+    connections_view(&ssh);
+    assert(!strcmp(ssh.title,"SSH remote"));
+    lv_tick_inc(31000); wb_tick();
+    assert(!wb_sleeping());
+    wb_shutdown();
+    wb_init();
+    wb_game_menu(true,true);
+    wb_shortcut('H');
+    press(WB_A);
+    assert(!wb_done() && !wb_return_requested());
+    wb_shortcut('H');
+    press(WB_RIGHT); press(WB_A);
+    assert(wb_done() && wb_return_requested());
+    wb_shutdown();
+    power_menu();
+    lv_mem_monitor_t mem;
+    lv_mem_monitor(&mem);
+    printf("Passed. Draw strip %zu bytes, LVGL pool %u bytes, measured peak %u bytes.\n",
+           sizeof(strip), (unsigned)mem.total_size, (unsigned)mem.max_used);
+    return 0;
+}

@@ -1,0 +1,187 @@
+Keep HttpOnly cookies private and check Secure against the requested URL
+--- a/netsurf/content/urldb.c
++++ b/netsurf/content/urldb.c
+@@ -2261,7 +2261,7 @@
+ static bool
+ urldb_insert_cookie(struct cookie_internal_data *c,
+ 		    lwc_string *scheme,
+-		    nsurl *url)
++		    nsurl *url, bool from_script)
+ {
+ 	struct cookie_internal_data *d;
+ 	const struct host_part *h;
+@@ -2315,6 +2315,11 @@
+ 		    !strcmp(d->path, c->path) &&
+ 		    !strcmp(d->name, c->name))
+ 			break;
++	}
++
++	if (from_script && (c->http_only || (d && d->http_only))) {
++		urldb_free_cookie(c);
++		return false;
+ 	}
+ 
+ 	if (d) {
+@@ -3736,7 +3741,8 @@
+ 
+ 
+ /* exported interface documented in content/urldb.h */
+-bool urldb_set_cookie(const char *header, nsurl *url, nsurl *referer)
++static bool set_cookie(const char *header, nsurl *url, nsurl *referer,
++		       bool from_script)
+ {
+ 	const char *cur = header, *end;
+ 	lwc_string *path, *host, *scheme;
+@@ -3977,7 +3983,7 @@
+ 		}
+ 
+ 		/* Now insert into database */
+-		if (!urldb_insert_cookie(c, scheme, urlt))
++		if (!urldb_insert_cookie(c, scheme, urlt, from_script))
+ 			goto error;
+ 	} while (cur < end);
+ 
+@@ -3997,6 +4003,16 @@
+ 	return false;
+ }
+ 
++
++bool urldb_set_cookie(const char *header, nsurl *url, nsurl *referer)
++{
++	return set_cookie(header, url, referer, false);
++}
++
++bool urldb_set_script_cookie(const char *header, nsurl *url)
++{
++	return set_cookie(header, url, NULL, true);
++}
+ 
+ /* exported interface documented in content/urldb.h */
+ char *urldb_get_cookie(nsurl *url, bool include_http_only)
+@@ -4014,7 +4030,7 @@
+ 	lwc_string *scheme;
+ 	time_t now;
+ 	int i;
+-	bool match;
++	bool https;
+ 
+ 	assert(url != NULL);
+ 
+@@ -4028,6 +4044,7 @@
+ 		return NULL;
+ 
+ 	scheme = p->scheme;
++	https = scheme == corestring_lwc_https;
+ 
+ 	matched_cookies = malloc(matched_cookies_size *
+ 				 sizeof(struct cookie_internal_data *));
+@@ -4086,17 +4103,8 @@
+ 					/* cookie has expired => ignore */
+ 					continue;
+ 
+-				if (c->secure && lwc_string_isequal(
+-					    q->scheme,
+-					    corestring_lwc_https,
+-					    &match) &&
+-				    match == false)
+-					/* secure cookie for insecure host.
+-					 * ignore */
+-					continue;
+-
+-				if (c->http_only && !include_http_only)
+-					/* Ignore HttpOnly */
++				if ((c->secure && !https) ||
++				    (c->http_only && !include_http_only))
+ 					continue;
+ 
+ 				matched_cookies[count++] = c;
+@@ -4126,13 +4134,8 @@
+ 					/* cookie has expired => ignore */
+ 					continue;
+ 
+-				if (c->secure && lwc_string_isequal(
+-					    q->scheme,
+-					    corestring_lwc_https,
+-					    &match) &&
+-				    match == false)
+-					/* Secure cookie for insecure server
+-					 * => ignore */
++				if ((c->secure && !https) ||
++				    (c->http_only && !include_http_only))
+ 					continue;
+ 
+ 				matched_cookies[count++] = c;
+@@ -4171,12 +4174,8 @@
+ 				/* paths don't match => ignore */
+ 				continue;
+ 
+-			if (c->secure && lwc_string_isequal(p->scheme,
+-							    corestring_lwc_https,
+-							    &match) &&
+-			    match == false)
+-				/* Secure cookie for insecure server
+-				 * => ignore */
++			if ((c->secure && !https) ||
++			    (c->http_only && !include_http_only))
+ 				continue;
+ 
+ 			matched_cookies[count++] = c;
+@@ -4206,11 +4205,8 @@
+ 				/* paths don't match => ignore */
+ 				continue;
+ 
+-			if (c->secure && lwc_string_isequal(scheme,
+-							    corestring_lwc_https,
+-							    &match) &&
+-			    match == false)
+-				/* secure cookie for insecure host. ignore */
++			if ((c->secure && !https) ||
++			    (c->http_only && !include_http_only))
+ 				continue;
+ 
+ 			matched_cookies[count++] = c;
+@@ -4425,7 +4421,7 @@
+ 							 NSURL_SCHEME);
+ 
+ 			/* And insert it into database */
+-			if (!urldb_insert_cookie(c, scheme_lwc, url_nsurl)) {
++			if (!urldb_insert_cookie(c, scheme_lwc, url_nsurl, false)) {
+ 				/* Cookie freed for us */
+ 				nsurl_unref(url_nsurl);
+ 				lwc_string_unref(scheme_lwc);
+@@ -4435,7 +4431,7 @@
+ 			lwc_string_unref(scheme_lwc);
+ 
+ 		} else {
+-			if (!urldb_insert_cookie(c, NULL, NULL)) {
++			if (!urldb_insert_cookie(c, NULL, NULL, false)) {
+ 				/* Cookie freed for us */
+ 				break;
+ 			}
+--- a/netsurf/content/urldb.h
++++ b/netsurf/content/urldb.h
+@@ -141,6 +141,9 @@
+  */
+ bool urldb_set_cookie(const char *header, struct nsurl *url, struct nsurl *referrer);
+ 
++/** Set a document cookie without granting access to HttpOnly cookies. */
++bool urldb_set_script_cookie(const char *header, struct nsurl *url);
++
+ 
+ /**
+  * Retrieve cookies for an URL
+--- a/netsurf/content/handlers/javascript/duktape/Document.bnd
++++ b/netsurf/content/handlers/javascript/duktape/Document.bnd
+@@ -400,10 +400,8 @@
+ 		/* At this point we need to get the given cookie string parsed
+ 		 * and inserted into the urldb
+ 		 */
+-		bool ok = urldb_set_cookie(cookie_str, /* The cookie string to set */
+-					   /* The location to set the cookie for */
+-					   llcache_handle_get_url(htmlc->base.llcache),
+-					   NULL); /* The referer, which we trust */
++		bool ok = urldb_set_script_cookie(cookie_str,
++				llcache_handle_get_url(htmlc->base.llcache));
+ 		if (!ok) {
+ 			NSLOG(netsurf, DEEPDEBUG, "unable to set cookie: %s", cookie_str);
+ 			/* However there's no useful way to signal that to JS */

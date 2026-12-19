@@ -21,7 +21,8 @@ log() {
 }
 
 write_fifo() {
-    echo "${1}" >"${FIFO}" 2>/dev/null
+    # Linux O_RDWR avoids hanging if the GPIO daemon exits during open.
+    printf "%s\n" "$1" 1<>"$FIFO"
 }
 
 # Check number of args
@@ -29,13 +30,8 @@ if [ ${#} -lt 1 ]; then
     usage
 fi
 
-# Create FIFO it it does not exist yet
-if [ ! -p "${FIFO}" ]; then
-    rm -f "${FIFO}"
-    log "FIFO does not exist, create it"
-    mkfifo "${FIFO}"
-    chmod 0640 "${FIFO}"
-fi
+# Only fkgpiod owns the FIFO. T113Boy can use direct input without it.
+[ -p "$FIFO" ] && pidof fkgpiod >/dev/null || exit 0
 
 case "${1}" in
     default)
@@ -89,7 +85,7 @@ case "${1}" in
 	    fi
 	    if [ -f "${opk_keymap}" ]; then
 		log "rom: LOAD ${opk_keymap}"
-	       	write_fifo "LOAD ${opk_keymap}"
+		write_fifo "LOAD ${opk_keymap}"
 	    fi
 	done
 	if [ -f "${rom_keymap}" ]; then

@@ -1,0 +1,102 @@
+Subject: [PATCH] disp2: Keep the G1392 out of reset during LCD takeover
+
+Only the LCD already running at probe can skip the reset pulse. Keep
+the original sequence for cold boot, reload and mode changes. Use the
+T113 TCON rate and DSI pixel divisor for the frame period. The separate
+MIPI host bus clock does not track the pixel rate.
+Match the G1392 video frame start bit set by U-Boot and FunKey Linux.
+
+diff --git a/drivers/video/fbdev/sunxi/disp2/disp/de/disp_lcd.c b/drivers/video/fbdev/sunxi/disp2/disp/de/disp_lcd.c
+index 1ef6cf37f0e6..f72b8524a849 100644
+--- a/drivers/video/fbdev/sunxi/disp2/disp/de/disp_lcd.c
++++ b/drivers/video/fbdev/sunxi/disp2/disp/de/disp_lcd.c
+@@ -622,8 +622,16 @@
+ 	}
+ 
+ #if defined(SUPPORT_DSI)
+-	if (lcdp->panel_info.lcd_if == LCD_IF_DSI)
+-		lcd->timings.dclk_rate_set = clk_get_rate(lcdp->clk_mipi_dsi[0]) / clk_info.dsi_div;
++	if (lcdp->panel_info.lcd_if == LCD_IF_DSI) {
++		struct clk *clk = lcdp->clk_mipi_dsi[0];
++
++		/* T113 derives the pixel rate from the TCON clock. */
++		if (!strcmp(lcdp->panel_info.lcd_driver_name, "g1392"))
++			clk = lcdp->clk_tcon_lcd;
++		if (!clk_info.dsi_div)
++			goto OUT;
++		lcd->timings.dclk_rate_set = clk_get_rate(clk) / clk_info.dsi_div;
++	}
+ #endif
+ 
+ 	if (lcdp->panel_info.lcd_if != LCD_IF_DSI)
+@@ -2846,7 +2854,8 @@
+ 	return color_temperature;
+ }
+ 
+-static s32 disp_lcd_init(struct disp_device *lcd, int lcd_index)
++static s32 disp_lcd_init(struct disp_device *lcd, int lcd_index,
++			 bool boot_lcd)
+ {
+ 	struct disp_lcd_private_data *lcdp = disp_lcd_get_priv(lcd);
+ 	struct disp_gpio_info gpio_info;
+@@ -2942,6 +2951,16 @@
+ 
+ 			memcpy(&gpio_info, &(lcdp->lcd_cfg.lcd_gpio[i]),
+ 			       sizeof(struct disp_gpio_info));
++			/*
++			 * Tina drives the raw level at request time. G1392
++			 * reset is active low and sw_enable skips power_on.
++			 */
++			if (boot_lcd && i == 0 &&
++			    !strcmp(lcdp->panel_info.lcd_driver_name, "g1392")) {
++				gpio_info.value = 1;
++				pr_info("disp2: lcd%u keeping G1392 reset high\n",
++					lcd->disp);
++			}
+ 			disp_sys_gpio_request(&gpio_info);
+ 		}
+ 	}
+@@ -3000,7 +3019,7 @@
+ 
+ 	if ((config->reserve1 & DISP_LCD_MODE_DIRTY_MASK) &&
+ 	    config->reserve1 != lcdp->config.reserve1) {
+-		ret = disp_lcd_init(lcd, config->reserve1 & 0xf);
++		ret = disp_lcd_init(lcd, config->reserve1 & 0xf, false);
+ 		lcd_set_panel_funs();
+ 		lcdp->config.reserve1 = config->reserve1;
+ 	} else
+@@ -3243,7 +3262,10 @@
+ 		INIT_WORK(&lcd->close_eink_panel_work,
+ 			  disp_close_eink_panel_task);
+ #endif
+-		disp_lcd_init(lcd, lcd->disp);
++		disp_lcd_init(lcd, lcd->disp,
++			      para->boot_info.sync &&
++			      para->boot_info.type == DISP_OUTPUT_TYPE_LCD &&
++			      para->boot_info.disp == lcd->disp);
+ 		disp_device_register(lcd);
+ #if defined(CONFIG_DISP2_LCD_ESD_DETECT)
+ 		INIT_WORK(&lcdp->reflush_work, disp_lcd_reflush_work);
+@@ -3322,7 +3344,7 @@
+ 	msleep(5000);
+ 	lcdp = disp_lcd_get_priv(&lcds[disp]);
+ 	memset(&lcdp->lcd_cfg, 0, sizeof(lcdp->lcd_cfg));
+-	disp_lcd_init(&lcds[disp], disp);
++	disp_lcd_init(&lcds[disp], disp, false);
+ 	disp_lcd_set_panel_funs(&lcds[disp], "super_lcd_driver", &super_lcd_panel.func);
+ 	disp_lcd_enable(&lcds[disp]);
+ 	printk("lcd%d reload finish\n", disp);
+diff --git a/drivers/video/fbdev/sunxi/disp2/disp/de/lowlevel_v2x/de_dsi.c b/drivers/video/fbdev/sunxi/disp2/disp/de/lowlevel_v2x/de_dsi.c
+index c6dc0eb1582f..209128371b40 100644
+--- a/drivers/video/fbdev/sunxi/disp2/disp/de/lowlevel_v2x/de_dsi.c
++++ b/drivers/video/fbdev/sunxi/disp2/disp/de/lowlevel_v2x/de_dsi.c
+@@ -945,7 +945,8 @@
+ 		    dsi_start_delay;
+ 		dsi_dev[sel]->dsi_basic_ctl1.bits.video_precision_mode_align =
+ 		    1;
+-		dsi_dev[sel]->dsi_basic_ctl1.bits.video_frame_start = 0;
++		dsi_dev[sel]->dsi_basic_ctl1.bits.video_frame_start =
++			!strcmp(panel->lcd_driver_name, "g1392");
+ 		dsi_dev[sel]->dsi_trans_start.bits.trans_start_set = 10;
+ 		dsi_dev[sel]->dsi_trans_zero.bits.hs_zero_reduce_set = 0;
+ 		dsi_dev[sel]->dsi_basic_ctl1.bits.dsi_mode = 1;

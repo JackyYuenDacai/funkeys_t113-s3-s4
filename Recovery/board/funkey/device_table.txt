@@ -1,0 +1,4 @@
+# Restore standard Buildroot permissions omitted by this board's custom table.
+/root d 0700 0 0 - - - - -
+/etc/shadow f 0600 0 0 - - - - -
+/tmp d 1777 0 0 - - - - -

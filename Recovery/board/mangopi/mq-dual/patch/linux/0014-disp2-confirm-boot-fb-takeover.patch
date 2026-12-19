@@ -1,0 +1,384 @@
+Subject: [PATCH] fbdev: sunxi: wait for the T113 UI layer to take over boot_fb0
+
+The DISP2 layer getters read software state, which can differ from the
+active UI layer. Check the hardware address in the sync interrupt while
+the LCD is enabled. Wait for two consecutive matches to cover a pending
+register latch. Keep the boot pages reserved on errors or timeout.
+
+Use the size recorded on successful copy, validate the reservation and
+fix the non-square display height fallback. Release the sync callback
+lock on every exit when tearing down the framebuffer.
+
+diff --git a/drivers/video/fbdev/sunxi/disp2/disp/dev_fb.c b/drivers/video/fbdev/sunxi/disp2/disp/dev_fb.c
+index 132670788..b00c8584c 100644
+--- a/drivers/video/fbdev/sunxi/disp2/disp/dev_fb.c
++++ b/drivers/video/fbdev/sunxi/disp2/disp/dev_fb.c
+@@ -8,6 +8,9 @@
+  */
+ 
+ #include "dev_disp.h"
++#ifdef CONFIG_ARCH_SUN8IW20
++#include "de/lowlevel_v2x/de_rtmx.h"
++#endif
+ #include <linux/module.h>
+ #include <linux/kernel.h>
+ #include <linux/version.h>
+@@ -46,7 +49,11 @@
+ 	struct fb_g2d_rot_t *fb_rot[FB_MAX];
+ 	int mem_cache_flag[SUNXI_FB_MAX];
+ 	struct work_struct free_wq;
+-	bool wait_for_free[DISP_SCREEN_NUM];
++	u64 boot_fb_target;
++	u32 boot_fb_channel;
++	u32 boot_fb_layer;
++	u32 boot_fb_matches;
++	bool boot_fb_pending;
+ 
+ 	int blank[3];
+ 	struct disp_ion_mem *mem[SUNXI_FB_MAX];
+@@ -818,6 +825,25 @@
+ 
+ void DRV_disp_int_process(u32 sel)
+ {
++#ifdef CONFIG_ARCH_SUN8IW20
++	/* A register update may take one more frame to latch on the T113. */
++	if (smp_load_acquire(&g_fbi.boot_fb_pending) &&
++	    sel == g_disp_drv.para.boot_info.disp) {
++		struct disp_manager *mgr = g_disp_drv.mgr[sel];
++		struct disp_device *lcd = mgr ? mgr->device : NULL;
++		u32 matches = READ_ONCE(g_fbi.boot_fb_matches);
++
++		if (lcd && lcd->type == DISP_OUTPUT_TYPE_LCD &&
++		    mgr->is_enabled && mgr->is_enabled(mgr) > 0 &&
++		    lcd->is_enabled && lcd->is_enabled(lcd) > 0 &&
++		    de_rtmx_ui_layer_has_fb(sel, g_fbi.boot_fb_channel,
++					    g_fbi.boot_fb_layer, g_fbi.boot_fb_target))
++			matches++;
++		else
++			matches = 0;
++		WRITE_ONCE(g_fbi.boot_fb_matches, matches);
++	}
++#endif
+ 	g_fbi.wait_count[sel]++;
+ 	wake_up_interruptible_all(&g_fbi.wait[sel]);
+ }
+@@ -1331,6 +1357,21 @@
+ 
+ };
+ 
++/* memblock_is_region_reserved() only tests for a partial overlap. */
++static bool fb_boot_reserved(phys_addr_t addr, phys_addr_t size)
++{
++	phys_addr_t first, last;
++	u64 i;
++
++	if (!size || addr + size < addr || !memblock_is_region_memory(addr, size))
++		return false;
++	for_each_reserved_mem_region(i, &first, &last) {
++		if (first <= addr && addr + size - 1 <= last)
++			return true;
++	}
++	return false;
++}
++
+ static int Fb_copy_boot_fb(u32 sel, struct fb_info *info)
+ {
+ 	enum {
+@@ -1469,6 +1510,13 @@
+ 		return -1;
+ 	}
+ 
++	if (src_stride > INT_MAX / src_height ||
++	    (u64)src_width * src_bpp > (u64)src_stride * 8 ||
++	    !fb_boot_reserved((unsigned long)src_phy_addr, src_stride * src_height)) {
++		pr_warn("DISP2: invalid or unreserved boot_fb0, skipping copy\n");
++		return -EINVAL;
++	}
++
+ 	map_offset = (unsigned long)src_phy_addr + PAGE_SIZE
+ 	    - PAGE_ALIGN((unsigned long)src_phy_addr + 1);
+ 	src_addr = (char *)Fb_map_kernel_cache((unsigned long)src_phy_addr -
+@@ -1524,9 +1572,10 @@
+ 		dst_addr += dst_stride;
+ 	}
+ 	Fb_unmap_kernel(src_addr);
+-	g_fbi.wait_for_free[sel] = true;
+-	//memblock_free((unsigned long)src_phy_addr, src_stride * fb_height);
+-	//free_reserved_area(__va(src_phy_addr), __va(src_phy_addr + PAGE_ALIGN(src_stride * fb_height)), 0x00, "logo buffer");
++	bootlogo_addr = (unsigned long)src_phy_addr;
++	bootlogo_sz = src_stride * fb_height;
++	pr_info("DISP2: copied boot_fb0 from %pa (%d bytes)\n",
++		&bootlogo_addr, bootlogo_sz);
+ 	return 0;
+ }
+ 
+@@ -2053,7 +2102,8 @@
+ 			config.channel = g_fbi.layer_hdl[fb_id][0];
+ 			config.layer_id = g_fbi.layer_hdl[fb_id][1];
+ 			config.enable = 1;
+-			Fb_map_kernel_logo(sel, info);
++			if (Fb_map_kernel_logo(sel, info) && g_disp_drv.para.boot_info.sync)
++				pr_warn("DISP2: no usable boot logo on screen %u\n", sel);
+ 			if (g_disp_drv.para.boot_info.sync == 1) {
+ 				if ((sel == g_disp_drv.para.boot_info.disp) &&
+ 				    (g_disp_drv.para.boot_info.type !=
+@@ -2075,7 +2125,7 @@
+ 					: fb_para->output_width;
+ 				config.info.screen_win.width =
+ 					(fb_para->output_height == 0)
+-					? src_width
++					? src_height
+ 					: fb_para->output_height;
+ 			} else
+ #endif
+@@ -2087,7 +2137,7 @@
+ 					output_width;
+ 				config.info.screen_win.height =
+ 					(0 ==
+-					 fb_para->output_height) ? src_width : fb_para->
++					 fb_para->output_height) ? src_height : fb_para->
+ 					output_height;
+ 			}
+ 
+@@ -2143,8 +2193,23 @@
+ 
+ #if (!IS_ENABLED(CONFIG_EINK_PANEL_USED)) && (!IS_ENABLED(CONFIG_EINK200_SUNXI))
+ 			if (mgr && mgr->set_layer_config)
+-				mgr->set_layer_config(mgr, &config, 1);
++				ret = mgr->set_layer_config(mgr, &config, 1);
++			else
++				ret = -ENODEV;
++			if (ret)
++				pr_warn("DISP2: fb%u layer submission failed (%d)\n",
++					fb_id, ret);
++#ifdef CONFIG_ARCH_SUN8IW20
++			else if (bootlogo_sz && g_disp_drv.para.boot_info.sync &&
++				 sel == g_disp_drv.para.boot_info.disp &&
++				 sel < ARRAY_SIZE(g_fbi.wait) &&
++				 config.info.fb.addr[0] == info->fix.smem_start) {
++				g_fbi.boot_fb_target = config.info.fb.addr[0];
++				g_fbi.boot_fb_channel = config.channel;
++				g_fbi.boot_fb_layer = config.layer_id;
++			}
+ #endif
++#endif
+ 			memcpy(&g_fbi.config[fb_id], &config, sizeof(struct disp_layer_config));
+ 		}
+ 	}
+@@ -2274,61 +2339,34 @@
+ 
+ static void fb_free_reserve_mem(struct work_struct *work)
+ {
+-	int i;
+-	int ret;
+-	unsigned long count;
+-	char *boot_fb_str = NULL;
+-	char *src_phy_addr = NULL;
+-	int fb_height = 0;
+-	int src_stride = 0;
+-
+-	enum {
+-		    BOOT_FB_ADDR = 0,
+-			BOOT_FB_WIDTH,
+-			BOOT_FB_HEIGHT,
+-			BOOT_FB_BPP,
+-			BOOT_FB_STRIDE,
+-			BOOT_FB_CROP_L,
+-			BOOT_FB_CROP_T,
+-			BOOT_FB_CROP_R,
+-			BOOT_FB_CROP_B,
+-	};
++	u32 disp = g_disp_drv.para.boot_info.disp;
++	phys_addr_t size = PAGE_ALIGN(bootlogo_sz);
++	long ret;
+ 
+-	for (i = 0; i < DISP_SCREEN_NUM; i++) {
+-		if (g_fbi.wait_for_free[i]) {
+-			count = g_fbi.wait_count[i];
+-			ret = wait_event_interruptible_timeout(g_fbi.wait[i], count != g_fbi.wait_count[i], msecs_to_jiffies(2000));
+-			if (ret <= 0)
+-				__wrn("[DISP] %s wait for sync timeout\n", __func__);
+-		}
++	ret = wait_event_interruptible_timeout(g_fbi.wait[disp],
++			READ_ONCE(g_fbi.boot_fb_matches) >= 2 ||
++			!READ_ONCE(g_fbi.boot_fb_pending), msecs_to_jiffies(3000));
++	if (!READ_ONCE(g_fbi.boot_fb_pending))
++		return;
++	WRITE_ONCE(g_fbi.boot_fb_pending, false);
++	if (ret <= 0) {
++		pr_warn("DISP2: scanout unconfirmed (%ld), keeping boot_fb0 reserved\n",
++			ret);
++		return;
+ 	}
+-	boot_fb_str = (char *)disp_boot_para_parse_str("boot_fb0");
+-	for (i = 0;; ++i) {
+-		char *p = strstr(boot_fb_str, ",");
+-		if (p != NULL)
+-			*p = '\0';
+-		if (i == BOOT_FB_ADDR) {
+-			ret = kstrtoul(boot_fb_str, 16, (unsigned long *)&src_phy_addr);
+-			if (ret)
+-				pr_warn("parse src_phy_addr fail!\n");
+-		} else if (i == BOOT_FB_HEIGHT) {
+-			ret = kstrtou32(boot_fb_str, 16, &fb_height);
+-			if (ret)
+-				pr_warn("parse src_height fail!\n");
+-		} else if (i == BOOT_FB_STRIDE) {
+-			ret = kstrtou32(boot_fb_str, 16, &src_stride);
+-			if (ret)
+-				pr_warn("parse src_stride fail!\n");
+-		}
+-		if (p == NULL)
+-			break;
+-		boot_fb_str = p + 1;
++
++	if (!PAGE_ALIGNED(bootlogo_addr) || !fb_boot_reserved(bootlogo_addr, size) ||
++	    (g_fbi.boot_fb_target < (u64)bootlogo_addr + size &&
++	     g_fbi.boot_fb_target + g_fbi.fbinfo[0]->fix.smem_len > bootlogo_addr)) {
++		pr_warn("DISP2: unsafe boot_fb0 range, retaining reservation\n");
++		return;
+ 	}
+-	if (src_phy_addr && fb_height > 0 && src_stride > 0) {
+-		pr_warn("free logo buffer src_phy_addr=0x%x  fb_height=%d  src_stride=%d\n", src_phy_addr, fb_height, src_stride);
+-		memblock_free((unsigned long)src_phy_addr, src_stride * fb_height);
+-		free_reserved_area(__va(src_phy_addr), __va(src_phy_addr + PAGE_ALIGN(src_stride * fb_height)), 0x00, "logo buffer");
++	if (memblock_free(bootlogo_addr, size)) {
++		pr_warn("DISP2: cannot release boot_fb0 reservation\n");
++		return;
+ 	}
++	free_reserved_area(__va(bootlogo_addr), __va(bootlogo_addr + size),
++			   0, "logo buffer");
+ }
+ 
+ s32 fb_init(struct platform_device *pdev)
+@@ -2350,6 +2388,10 @@
+ 
+ 	__inf("[DISP] %s\n", __func__);
+ 
++	bootlogo_sz = 0;
++	g_fbi.boot_fb_target = 0;
++	g_fbi.boot_fb_matches = 0;
++	INIT_WORK(&g_fbi.free_wq, fb_free_reserve_mem);
+ 	fb_parse_bootlogo_base(&bootlogo_addr, &bootlogo_sz);
+ 	init_waitqueue_head(&g_fbi.wait[0]);
+ 	init_waitqueue_head(&g_fbi.wait[1]);
+@@ -2468,14 +2510,9 @@
+ 		for (i = 0; i < SUNXI_FB_MAX; i++)
+ 			register_framebuffer(g_fbi.fbinfo[i]);
+ 	}
+-	if (!ret) {
+-		for (i = 0; i < num_screens; i++) {
+-			if (g_fbi.wait_for_free[i]) {
+-				INIT_WORK(&g_fbi.free_wq, fb_free_reserve_mem);
+-				schedule_work(&g_fbi.free_wq);
+-				break;
+-			}
+-		}
++	if (!ret && g_fbi.boot_fb_target) {
++		smp_store_release(&g_fbi.boot_fb_pending, true);
++		schedule_work(&g_fbi.free_wq);
+ 	}
+ 	return ret;
+ }
+@@ -2483,17 +2520,13 @@
+ s32 fb_exit(void)
+ {
+ 	unsigned int fb_id = 0;
+-	bool canceled = false;
+-	int i;
+ 
+-	disp_unregister_sync_finish_proc(DRV_disp_int_process);
+-	for (i = 0; i < DISP_SCREEN_NUM; i++) {
+-		if (g_fbi.wait_for_free[i] && !canceled) {
+-			cancel_work_sync(&g_fbi.free_wq);
+-			canceled = true;
+-		}
++	if (g_fbi.boot_fb_target) {
++		WRITE_ONCE(g_fbi.boot_fb_pending, false);
++		wake_up_interruptible_all(&g_fbi.wait[g_disp_drv.para.boot_info.disp]);
++		cancel_work_sync(&g_fbi.free_wq);
+ 	}
+-
++	disp_unregister_sync_finish_proc(DRV_disp_int_process);
+ 	for (fb_id = 0; fb_id < SUNXI_FB_MAX; fb_id++) {
+ 		if (g_fbi.fbinfo[fb_id]) {
+ 			fb_dealloc_cmap(&g_fbi.fbinfo[fb_id]->cmap);
+diff --git a/drivers/video/fbdev/sunxi/disp2/disp/de/lowlevel_v2x/de_rtmx.c b/drivers/video/fbdev/sunxi/disp2/disp/de/lowlevel_v2x/de_rtmx.c
+index 616ad8409..1401da081 100644
+--- a/drivers/video/fbdev/sunxi/disp2/disp/de/lowlevel_v2x/de_rtmx.c
++++ b/drivers/video/fbdev/sunxi/disp2/disp/de/lowlevel_v2x/de_rtmx.c
+@@ -2205,6 +2205,38 @@
+ 	return 0;
+ }
+ 
++/*
++ * The normal layer getters return the software shadow. Read the display
++ * engine during a live sync interrupt to check the submitted UI buffer.
++ */
++bool de_rtmx_ui_layer_has_fb(u32 sel, u32 channel, u32 layer, u64 expected)
++{
++	struct __ui_lay_reg_t __iomem *regs;
++	union __ui_lay_attr_reg_t attr;
++	void __iomem *high;
++	u32 ui;
++	u64 addr;
++
++	if (sel >= DE_NUM || sel >= de_feat_get_num_screens() ||
++	    layer >= LAYER_MAX_NUM_PER_CHN)
++		return false;
++	ui = channel - de_feat_get_num_vi_chns(sel);
++	if (ui >= UI_CHN_NUM || ui >= de_feat_get_num_ui_chns(sel))
++		return false;
++
++	regs = (void __iomem *)ui_attr_block[sel][ui][layer].off;
++	high = (void __iomem *)ui_haddr_block[sel][ui].off;
++	if (!regs || !high)
++		return false;
++	attr.dwval = readl(&regs->lay_attr.dwval);
++	if (!attr.bits.lay_en || attr.bits.lay_fcolor_en)
++		return false;
++
++	addr = (readl(high) >> (8 * layer)) & 0xff;
++	addr = (addr << 32) | readl(&regs->lay_top_laddr.dwval);
++	return addr == expected;
++}
++
+ int de_rtmx_get_lay_enabled(unsigned int sel, unsigned int chno,
+ 			    unsigned int layno)
+ {
+diff --git a/drivers/video/fbdev/sunxi/disp2/disp/de/lowlevel_v2x/de_rtmx.h b/drivers/video/fbdev/sunxi/disp2/disp/de/lowlevel_v2x/de_rtmx.h
+index 301012e30..e0633e8ac 100644
+--- a/drivers/video/fbdev/sunxi/disp2/disp/de/lowlevel_v2x/de_rtmx.h
++++ b/drivers/video/fbdev/sunxi/disp2/disp/de/lowlevel_v2x/de_rtmx.h
+@@ -428,6 +428,7 @@
+ int de_rtmx_mux(unsigned int sel, unsigned int tcon_index);
+ int de_rtmx_get_mux(unsigned int sel);
+ int de_rtmx_sync_hw(unsigned int sel);
++bool de_rtmx_ui_layer_has_fb(u32 sel, u32 channel, u32 layer, u64 expected);
+ int de_rtmx_get_lay_enabled(unsigned int sel, unsigned int chno,
+ 			    unsigned int layno);
+ int de_rtmx_get_lay_address(unsigned int sel, unsigned int chno,
+diff --git a/drivers/video/fbdev/sunxi/disp2/disp/dev_disp.c b/drivers/video/fbdev/sunxi/disp2/disp/dev_disp.c
+index 4e92581e4357..7a86eb58cbde 100644
+--- a/drivers/video/fbdev/sunxi/disp2/disp/dev_disp.c
++++ b/drivers/video/fbdev/sunxi/disp2/disp/dev_disp.c
+@@ -1921,17 +1921,18 @@
+ 	struct proc_list *ptr, *ptrtmp;
+ 	unsigned long flags;
+ 
+-	spin_lock_irqsave(&sync_finish_lock, flags);
+ 	if (proc == NULL) {
+ 		pr_warn("hdl is NULL in %s\n", __func__);
+ 		return -1;
+ 	}
++	spin_lock_irqsave(&sync_finish_lock, flags);
+ 	list_for_each_entry_safe(ptr,
+ 				 ptrtmp,
+ 				 &g_disp_drv.sync_finish_proc_list.list,
+ 				 list) {
+ 		if (ptr->proc == proc) {
+ 			list_del(&ptr->list);
++			spin_unlock_irqrestore(&sync_finish_lock, flags);
+ 			kfree((void *)ptr);
+ 			return 0;
+ 		}

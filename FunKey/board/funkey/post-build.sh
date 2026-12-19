@@ -6,6 +6,13 @@ BOARD_DIR="$(dirname $0)/../../output/images"
 echo ------${BOARD_COMMON_DIR}
 echo ++++++${BOARD_DIR}
 
+# Older local overlays shipped a standalone PMHID binary. Keep that path
+# pointing at the module compiled for this kernel.
+for module in "${TARGET_DIR}"/lib/modules/*/extra/t113boy-pmhid.ko; do
+    [ -f "$module" ] || continue
+    ln -sf "${module#"${TARGET_DIR}/lib/"}" "${TARGET_DIR}/lib/t113boy-pmhid.ko"
+done
+
 # Add local path to init scripts
 sed -i '3iexport PATH=/sbin:/usr/sbin:/bin:/usr/bin:/usr/local/sbin:/usr/local/bin' ${TARGET_DIR}/etc/init.d/rcK
 sed -i '3iexport PATH=/sbin:/usr/sbin:/bin:/usr/bin:/usr/local/sbin:/usr/local/bin' ${TARGET_DIR}/etc/init.d/rcS
@@ -14,12 +21,13 @@ sed -i '3iexport PATH=/sbin:/usr/sbin:/bin:/usr/bin:/usr/local/sbin:/usr/local/b
 rm -f ${TARGET_DIR}/etc/init.d/S01syslogd ${TARGET_DIR}/etc/init.d/S02klogd
 
 # Remove dhcp lib dir and link to /tmp
-rm -rf ${TARGET_DIR}/var/lib/dhcp/
-ln -s /tmp ${TARGET_DIR}/var/lib/dhcp
+rm -rf -- "${TARGET_DIR:?}/var/lib/dhcp"
+ln -sT /tmp "${TARGET_DIR}/var/lib/dhcp"
 
 # Remove dhcpcd dir and link to /tmp
-rm -rf ${TARGET_DIR}/var/db/dhcpcd/
-ln -s /tmp ${TARGET_DIR}/var/db/dhcpcd
+mkdir -p "${TARGET_DIR:?}/var/db"
+rm -rf -- "${TARGET_DIR:?}/var/db/dhcpcd"
+ln -sT /tmp "${TARGET_DIR}/var/db/dhcpcd"
 
 # Redirect drobear keys to /tmp
 rm -rf ${TARGET_DIR}/etc/dropbear

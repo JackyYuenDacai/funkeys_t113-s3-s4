@@ -1,0 +1,12 @@
+config BR2_PACKAGE_MIYOO64
+	bool "T113Boy Miyoo64 native N64 ports"
+	depends on BR2_PACKAGE_STEWARD_NDS
+	select BR2_PACKAGE_OPENSSL
+	select BR2_PACKAGE_ALSA_LIB
+	help
+	  Install the US Miyoo64 native ports and a private SDL 1.2 backend
+	  for the T113Boy display and controllers. Reuses the NDS armhf
+	  runtime. Requires Python 3 and arm-linux-gnueabihf-gcc on the host.
+	  Supply supported game files separately in /mnt/N64.
+
+	  https://github.com/mr-finster/miyoo64

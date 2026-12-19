@@ -1,0 +1,33 @@
+T113Boy: enable scripts, bound execution and report session cookie support
+--- a/netsurf/frontends/framebuffer/gui.c
++++ b/netsurf/frontends/framebuffer/gui.c
+@@ -2206,6 +2206,7 @@
+ 
+ 	nsoption_set_charp(fb_toolbar_layout, strdup("q"));
+ 	nsoption_set_bool(fb_osk, false);
++	nsoption_set_bool(enable_javascript, true);
+ 	nsoption_set_charp(ca_bundle, strdup("/usr/share/t113-browser/ca-certificates.crt"));
+ 	nsoption_set_int(memory_cache_size, 6 * 1024 * 1024);
+ 
+--- a/netsurf/content/handlers/javascript/duktape/Navigator.bnd
++++ b/netsurf/content/handlers/javascript/duktape/Navigator.bnd
+@@ -69,7 +69,7 @@
+ 
+ getter Navigator::cookieEnabled()
+ %{
+-	duk_push_boolean(ctx, false);
++	duk_push_boolean(ctx, true);
+ 	return 1;
+ %}
+ 
+--- a/netsurf/content/handlers/javascript/duktape/dukky.c
++++ b/netsurf/content/handlers/javascript/duktape/dukky.c
+@@ -839,7 +839,7 @@
+ 
+ duk_bool_t dukky_check_timeout(void *udata)
+ {
+-#define JS_EXEC_TIMEOUT_MS 10000 /* 10 seconds */
++#define JS_EXEC_TIMEOUT_MS 2000 /* Keep the handheld responsive. */
+ 	jsheap *heap = (jsheap *) udata;
+ 	uint64_t now;
+ 

@@ -1,0 +1,26 @@
+# post-build.sh installs the USB-only SSH service at S42dropbear.
+if [ "$interface" = usb0 ] && [ -x /etc/init.d/S42dropbear ]; then
+	case "$reason" in
+		BOUND|REBOOT|IPV4LL|STATIC) /etc/init.d/S42dropbear start ;;
+		EXPIRE|NOCARRIER|DEPARTED|STOP) /etc/init.d/S42dropbear stop ;;
+	esac
+fi
+
+# DNS is configured by 20-resolv.conf before this hook. Never wait for
+# the network clock in dhcpcd, and coalesce overlapping lease events.
+case "$interface:${reason%6}" in
+	wlan0:BOUND|wlan0:REBOOT|wlan0:REBIND|wlan0:RENEW|wlan0:STATIC)
+		(
+			flock -n 9 || exit 0
+			for delay in 0 15 60; do
+				[ "$delay" = 0 ] || sleep "$delay"
+				[ "$(cat /sys/class/net/wlan0/carrier)" = 1 ] || exit 0
+				if ntpd -n -q -p time.google.com; then
+					logger -t t113boy-time "Clock synchronized over Wi-Fi"
+					exit 0
+				fi
+			done
+			logger -t t113boy-time "NTP unavailable, will retry on next Wi-Fi lease"
+		) 9>/run/t113boy-time.lock </dev/null >/dev/null 2>&1 &
+		;;
+esac

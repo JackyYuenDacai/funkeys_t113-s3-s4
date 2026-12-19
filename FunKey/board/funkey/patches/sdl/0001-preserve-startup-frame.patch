@@ -1,0 +1,36 @@
+Keep the Startup transition on the LCD until the first software blit
+--- a/src/video/SDL_video.c
++++ b/src/video/SDL_video.c
+@@ -588,6 +588,7 @@
+ 	int video_h;
+ 	int video_bpp;
+ 	int is_opengl;
++	int keep_launch_frame;
+ 	SDL_GrabMode saved_grab;
+ 
+ 	#ifdef WIN32
+@@ -678,6 +679,12 @@
+ 
+ 	/* Try to set the video mode, along with offset and clipping */
+ 	prev_mode = SDL_VideoSurface;
++	/* Only the first native fbcon mode may inherit Startup's splash.
++	 * The software shadow surface still starts empty. */
++	keep_launch_frame = prev_mode && !prev_mode->w && !prev_mode->h &&
++		width == 1080 && height == 1240 && bpp == 16 &&
++		!SDL_strcmp(video->name, "fbcon") &&
++		SDL_getenv("T113BOY_LAUNCH_FRAME") != NULL;
+ 	SDL_LockCursor();
+ 	SDL_VideoSurface = NULL;	/* In case it's freed by driver */
+ 	mode = video->SetVideoMode(this, prev_mode,video_w,video_h,video_bpp,flags);
+@@ -726,7 +733,10 @@
+ 		video->offset_y = 0;
+ 		mode->offset = 0;
+ 		SDL_SetClipRect(mode, NULL);
+-		SDL_ClearSurface(mode);
++		if (!keep_launch_frame || !(mode->flags & SDL_HWSURFACE) ||
++		    (mode->flags & SDL_DOUBLEBUF) || mode->w != width || mode->h != height ||
++		    mode->format->BitsPerPixel != 16)
++			SDL_ClearSurface(mode);
+ 
+ 		/* Now adjust the offsets to match the desired mode */
+ 		video->offset_x = (mode->w-width)/2;

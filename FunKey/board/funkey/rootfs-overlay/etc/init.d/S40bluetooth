@@ -1,0 +1,65 @@
+#!/bin/sh
+
+DAEMON="bluetoothd"
+PIDFILE="/var/run/$DAEMON.pid"
+BLUEZ="/usr/libexec/bluetooth/$DAEMON"
+. /etc/bluetooth/bt_init.sh
+
+BLUETOOTHD_ARGS="-n"
+
+# shellcheck source=/dev/null
+[ -r "/etc/default/$DAEMON" ] && . "/etc/default/$DAEMON"
+
+start() {
+	printf 'Starting %s: ' "$DAEMON"
+	[ -x "$BLUEZ" ] || { echo "Missing $BLUEZ"; return 1; }
+	# shellcheck disable=SC2086 # we need the word splitting
+	start-stop-daemon -S -q -o -m -b -p "$PIDFILE" -x "$BLUEZ" \
+		-- $BLUETOOTHD_ARGS && start_hci_attach
+	status=$?
+	if [ "$status" -eq 0 ]; then
+		echo "started (controller attaches asynchronously)"
+	else
+		echo "FAIL"
+	fi
+	return "$status"
+}
+
+stop() {
+	printf 'Stopping %s: ' "$DAEMON"
+	start-stop-daemon -K -q -o -p "$PIDFILE" -x "$BLUEZ"
+	status=$?
+	stop_hci_attach || status=1
+	if [ "$status" -eq 0 ]; then
+		echo "OK"
+	else
+		echo "FAIL"
+	fi
+	return "$status"
+}
+
+restart() {
+	stop
+	sleep 1
+	start
+}
+
+reload() {
+	printf 'Reloading %s: ' "$DAEMON"
+	start-stop-daemon -K -s HUP -q -p "$PIDFILE" -x "$BLUEZ"
+	status=$?
+	if [ "$status" -eq 0 ]; then
+		echo "OK"
+	else
+		echo "FAIL"
+	fi
+	return "$status"
+}
+
+case "$1" in
+	start|stop|restart|reload)
+		"$1";;
+	*)
+		echo "Usage: $0 {start|stop|restart|reload}"
+		exit 1
+esac

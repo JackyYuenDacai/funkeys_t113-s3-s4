@@ -77,20 +77,10 @@ resize() {
     fi
 }
 
-# Restore saved volume
-echo "Restore saved volume"
-volume set $(volume get) >/dev/null 2>&1
-
-# Restore saved brightness
-echo "Restore saved brightness"
-brightness set $(brightness get) >/dev/null 2>&1
-
-# Start Assembly tests (blocking process)
-assembly_tests >/dev/null 2>&1
-
-# Restart saved application/game if any
-instant_play load
-
-# Start frontend
-echo "Start frontend"
-frontend init >/dev/null 2>&1 &
+# Only the automatic console login starts the UI. Keep the serial shell
+# independent of the LCD session, including Instant Play.
+case "$(readlink /proc/$$/fd/0 2>/dev/null)" in
+    /dev/console|/dev/ttyS0)
+        /usr/bin/setsid -f /usr/local/sbin/t113boy-session </dev/null >/dev/null 2>&1
+        ;;
+esac

@@ -1,0 +1,10 @@
+config BR2_PACKAGE_STEWARD_NDS
+	bool "T113Boy Nintendo DS (DraStic)"
+	depends on BR2_arm && BR2_USE_MMU
+	help
+	  Build the t113-s4 portrait fbdev port of JackyYuenDacai/nds.
+	  Requires Python 3.9+, dpkg-deb and an arm-linux-gnueabihf GCC
+	  cross compiler with a glibc sysroot on the build host.
+	  Includes the upstream binary core. No games are included.
+
+	  https://github.com/JackyYuenDacai/nds/tree/t113-s4

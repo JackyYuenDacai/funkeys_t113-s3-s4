@@ -1,0 +1,194 @@
+Use fbcon page flips for FBA games that match the T113 LCD refresh.
+
+Metal Slug 2 supplies 304x224 RGB565 at 59.18 Hz. Rendering to the inactive
+page avoids SDL's full 1080x1240 software surface copy and lets the blocking
+pan pace the frame. Keep the normal software path on other backends and
+rates. Set PICOARCH_NO_PAGE_FLIP=1 to compare the old path on the device.
+
+--- a/main.c
++++ b/main.c
+@@ -466,6 +466,7 @@
+ #else
+ 		menu_loop();
+ #endif
++		need_full_clear = 1;
+ 		in_menu = false;
+ 		break;
+ 	case EACTION_TOGGLE_HUD:
+@@ -770,6 +771,7 @@
+ 		quit(-1);
+ 	}
+ 
++	plat_video_open();
+ 	core_save_last_opened(content);
+ 
+ 	load_config_keys();
+--- a/scale.c
++++ b/scale.c
+@@ -791,6 +791,7 @@
+ 	video_width  = w;
+ 	video_height = h;
+ 
++	static void *cleared[2];
+ 	static uint16_t *tmpbuf = NULL;
+ 	static size_t tmp_size = 0;
+ 
+@@ -798,17 +799,23 @@
+ 	if (w != prev.w || h != prev.h || pitch != prev.pitch) {
+ 		PA_INFO("Dimensions changed to %dx%d\n", w, h);
+ 		scale_select_scaler(w, h, pitch);
+-		memset(dst, 0, SCREEN_HEIGHT * SCREEN_PITCH);
++		need_full_clear = 1;
+ 		prev.w = w; prev.h = h; prev.pitch = pitch;
+ 	}
+ 
+ 	// ---- Normal (non-rotated) rendering ----
+ 	if (!rotate_display) {
+-		// If requested, clear whole framebuffer once to avoid residues from previous modes/zooms.
++		/* Clear each page once after a geometry, zoom or menu change.
++		 * Only write to the current drawing surface, never the visible page. */
+ 		if (need_full_clear) {
+-			memset(dst, 0, (size_t)SCREEN_PITCH * (size_t)SCREEN_HEIGHT);
++			cleared[0] = cleared[1] = NULL;
+ 			need_full_clear = 0;
+ 		}
++		if (dst != cleared[0] && dst != cleared[1]) {
++			memset(dst, 0, (size_t)SCREEN_PITCH * SCREEN_HEIGHT);
++			cleared[1] = cleared[0];
++			cleared[0] = dst;
++		}
+ 
+ 		// Directly render the scaled frame into the destination buffer
+ 		// (scaler should overwrite the rendered region)
+--- a/plat_sdl.c
++++ b/plat_sdl.c
+@@ -11,6 +11,9 @@
+ #include "util.h"
+ 
+ static SDL_Surface* screen;
++static void *initial_back_page;
++static void *last_game_page;
++extern int need_full_clear;
+ 
+ struct audio_state {
+ 	unsigned buf_w;
+@@ -113,7 +116,7 @@
+ 	if (h) *h = SCREEN_HEIGHT;
+ 	if (bpp) *bpp = SCREEN_BPP;
+ 
+-	return screen->pixels;
++	return last_game_page ? last_game_page : screen->pixels;
+ }
+ 
+ int plat_dump_screen(const char *filename) {
+@@ -123,8 +126,9 @@
+ 
+ 	snprintf(imgname, MAX_PATH, "%s.bmp", filename);
+ 
+-	if (g_menuscreen_ptr) {
+-		surface = SDL_CreateRGBSurfaceFrom(g_menubg_src_ptr,
++	if (g_menuscreen_ptr || (initial_back_page && last_game_page)) {
++		void *pixels = g_menuscreen_ptr ? g_menubg_src_ptr : last_game_page;
++		surface = SDL_CreateRGBSurfaceFrom(pixels,
+ 		                                   g_menubg_src_w,
+ 		                                   g_menubg_src_h,
+ 		                                   16,
+@@ -184,7 +188,7 @@
+ 		return;
+ 
+ 	SDL_LockSurface(screen);
+-	memcpy(g_menubg_src_ptr, screen->pixels, g_menubg_src_h * g_menubg_src_pp * sizeof(uint16_t));
++	memcpy(g_menubg_src_ptr, plat_prepare_screenshot(NULL, NULL, NULL), g_menubg_src_h * g_menubg_src_pp * sizeof(uint16_t));
+ 	SDL_UnlockSurface(screen);
+ 	g_menuscreen_ptr = fb_flip();
+ }
+@@ -217,8 +221,36 @@
+ 	g_menuscreen_ptr = NULL;
+ }
+ 
++static void software_video(void)
++{
++	initial_back_page = last_game_page = NULL;
++	screen = SDL_SetVideoMode(SCREEN_WIDTH, SCREEN_HEIGHT, SCREEN_BPP * 8, SDL_SWSURFACE);
++	if (!screen || screen->pitch != SCREEN_PITCH)
++		PA_FATAL("Cannot restore software video: %s\n", SDL_GetError());
++	need_full_clear = 1;
++}
++
+ void plat_video_open(void)
+ {
++	char driver[32];
++	/* T113 fbcon waits for the LCD refresh (~59.08 Hz) on each page pan.
++	 * Only use this clock for matching FBA games such as Neo Geo. */
++	if (strcmp(core_name, "fbalpha2012") || frame_rate < 59.0 || frame_rate > 59.2 ||
++	    getenv("PICOARCH_NO_PAGE_FLIP") || !SDL_VideoDriverName(driver, sizeof(driver)) ||
++	    strcmp(driver, "fbcon"))
++		return;
++
++	const Uint32 flags = SDL_HWSURFACE | SDL_DOUBLEBUF;
++	screen = SDL_SetVideoMode(SCREEN_WIDTH, SCREEN_HEIGHT, SCREEN_BPP * 8, flags);
++	if (!screen || (screen->flags & flags) != flags || screen->pitch != SCREEN_PITCH ||
++	    screen->format->Rmask != 0xf800 || screen->format->Gmask != 0x07e0 ||
++	    screen->format->Bmask != 0x001f) {
++		software_video();
++		return;
++	}
++	initial_back_page = screen->pixels;
++	need_full_clear = 1;
++	PA_INFO("Using synchronized fbcon page flips for %s\n", core_name);
+ }
+ 
+ void plat_video_set_msg(const char *new_msg, unsigned priority, unsigned msec)
+@@ -240,16 +272,17 @@
+ 
+ 	if (had_msg) {
+ 		video_clear_msg(screen->pixels, screen->h, screen->pitch / SCREEN_BPP);
+-		had_msg = 0;
++		had_msg--;
+ 	}
+ 
+ 	scale(width, height, pitch, data, screen->pixels);
+ 
+ 	if (msg[0]) {
+ 		video_print_msg(screen->pixels, screen->h, screen->pitch / SCREEN_BPP, msg);
+-		had_msg = 1;
++		had_msg = initial_back_page ? 2 : 1;
+ 	}
+ 
++	last_game_page = screen->pixels;
+ 	SDL_UnlockSurface(screen);
+ 
+ 	video_update_msg();
+@@ -260,7 +293,21 @@
+ 	static uint64_t next_frame_time_us = 0;
+ 
+ 	if (frame_dirty) {
+-		if (enable_drc) {
++		if (initial_back_page) {
++			/* The blocking pan already paces video. A timer delay before it
++			 * can miss vblank. During fast forward only present when due. */
++			static uint64_t last_flip;
++			uint64_t now = plat_get_ticks_us_u64();
++			if (limit_frames || now - last_flip >= (unsigned)frame_time) {
++				void *back = screen->pixels;
++				if (SDL_Flip(screen) < 0 || screen->pixels == back) {
++					PA_WARN("Page flip failed, restoring software video\n");
++					software_video();
++				}
++				last_flip = now;
++			}
++			next_frame_time_us = 0;
++		} else if (enable_drc) {
+ 			uint64_t time = plat_get_ticks_us_u64();
+ 
+ 			if (limit_frames && time < next_frame_time_us) {
+@@ -577,6 +624,9 @@
+ void plat_finish(void)
+ {
+ 	plat_sound_finish();
++	/* Leave page zero visible for the next single-buffered application. */
++	if (initial_back_page && screen->pixels != initial_back_page)
++		SDL_Flip(screen);
+ 	SDL_FreeSurface(screen);
+ 	screen = NULL;
+ 	SDL_Quit();

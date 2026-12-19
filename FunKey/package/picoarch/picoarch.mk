@@ -4,9 +4,9 @@
 #
 ################################################################################
 
-PICOARCH_VERSION = v1.0-funkey-s
+PICOARCH_VERSION = v1.0.0.1-funkey-s
 PICOARCH_SITE_METHOD = git
-PICOARCH_SITE = https://github.com/DrUm78/picoarch.git
+PICOARCH_SITE = https://github.com/JackyYuenDacai/picoarch.git
 PICOARCH_LICENSE = MAME
 PICOARCH_LICENSE_FILES = LICENSE
 
@@ -24,6 +24,10 @@ PICOARCH_LIBS += $(PICOARCH_SDL_LIBS)
 PICOARCH_LIBS += -lc -ldl -lgcc -lm -lSDL -lasound -lpng -lz -Wl,--gc-sections -flto -lSDL_image -lSDL_ttf
 
 define PICOARCH_BUILD_CMDS
+	$(INSTALL) -m 0644 $(BR2_EXTERNAL_FUNKEY_PATH)/package/workbench/src/gamepad.h $(@D)/gamepad.h
+	$(INSTALL) -m 0644 $(PICOARCH_PKGDIR)/t113_pad.h $(@D)/t113_pad.h
+	$(INSTALL) -m 0644 $(BR2_EXTERNAL_FUNKEY_PATH)/package/workbench/src/t113_crop.h $(@D)/
+	$(INSTALL) -m 0644 $(PICOARCH_PKGDIR)/t113_de.h $(PICOARCH_PKGDIR)/t113_geometry.h $(@D)/
 	(cd $(@D); \
 	make picoarch platform=funkey-s \
 	CROSS_COMPILE=$(TARGET_CROSS) \

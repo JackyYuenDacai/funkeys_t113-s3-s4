@@ -1,0 +1,67 @@
+Use Droid for missing glyphs and wrap Chinese text at character boundaries
+--- a/netsurf/frontends/framebuffer/font_freetype.c
++++ b/netsurf/frontends/framebuffer/font_freetype.c
+@@ -67,6 +67,7 @@
+ 	FB_FACE_MONOSPACE_BOLD,
+ 	FB_FACE_CURSIVE,
+ 	FB_FACE_FANTASY,
++	FB_FACE_FALLBACK,
+ 	FB_FACE_COUNT
+ };
+ 
+@@ -303,6 +304,11 @@
+ 	}
+ 
+         
++	/* Keep one fallback in the same cache used for layout and drawing. */
++	fb_faces[FB_FACE_FALLBACK] = fb_new_face(
++			NETSURF_FB_FONTPATH "/../droid/DroidSansFallbackFull.ttf",
++			NULL, "DroidSansFallbackFull.ttf");
++
+         /* set the default render mode */
+         if (nsoption_bool(fb_font_monochrome) == true)
+                 ft_load_type = FT_LOAD_MONOCHROME; /* faster but less pretty */
+@@ -413,6 +419,13 @@
+ 
+         glyph_index = FTC_CMapCache_Lookup(ft_cmap_cache, srec.face_id,
+ 			fb_face->cidx, ucs4);
++	if (glyph_index == 0 && fb_faces[FB_FACE_FALLBACK] != NULL) {
++		fb_faceid_t *fallback = fb_faces[FB_FACE_FALLBACK];
++		glyph_index = FTC_CMapCache_Lookup(ft_cmap_cache,
++				(FTC_FaceID)fallback, fallback->cidx, ucs4);
++		if (glyph_index != 0)
++			srec.face_id = (FTC_FaceID)fallback;
++	}
+ 
+         error = FTC_ImageCache_LookupScaler(ft_image_cache, 
+                                             &srec, 
+@@ -470,8 +483,10 @@
+                 ucs4 = utf8_to_ucs4(string + nxtchr, length - nxtchr);
+ 
+                 glyph = fb_getglyph(fstyle, ucs4);
+-                if (glyph == NULL)
++                if (glyph == NULL) {
++                        nxtchr = utf8_next(string, length, nxtchr);
+                         continue;
++                }
+ 
+                 *actual_x += glyph->advance.x >> 16;
+                 if (*actual_x > x)
+@@ -528,10 +543,14 @@
+                 ucs4 = utf8_to_ucs4(string + nxtchr, length - nxtchr);
+ 
+                 glyph = fb_getglyph(fstyle, ucs4);
+-                if (glyph == NULL)
++                if (glyph == NULL) {
++                        nxtchr = utf8_next(string, length, nxtchr);
+                         continue;
+-
+-                if (ucs4 == 0x20) {
++                }
++
++                /* Han text commonly has no spaces between words. */
++                if (ucs4 == 0x20 || (ucs4 >= 0x3400 && ucs4 <= 0x9fff) ||
++                    (ucs4 >= 0xf900 && ucs4 <= 0xfaff)) {
+                         last_space_x = *actual_x;
+                         last_space_idx = nxtchr;
+                 }

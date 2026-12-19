@@ -47,9 +47,28 @@ mount_share () {
 	mount /mnt/ || die 4 "cannot mount backing store partition"
     fi
 
-    # Create the directory structure if required
-    #(cd /mnt; mkdir -p "Applications" "Emulators" "Games" "Atari lynx" "Game Boy" "Game Boy Color" "Game Boy Advance" "Game Gear" "Neo Geo Pocket" "NES" "PS1" "PS1/bios" "Sega Genesis" "Sega Master System" "SNES" "WonderSwan" "PCE-TurboGrafx")
-    #(cd /mnt; mkdir -p "Emulators" "Atari lynx" "Game Boy" "Game Boy Color" "Game Boy Advance" "Game Gear" "Neo Geo Pocket" "NES" "PS1" "PS1/bios" "Sega Genesis" "Sega Master System" "SNES" "WonderSwan" "PCE-TurboGrafx")
+    # Only populate the locally mounted SD data partition, never the rootfs.
+    if grep -qs '^/dev/mmcblk0p7 /mnt vfat rw,' /proc/mounts; then
+        if [ -d /mnt/Themes ] && [ ! -e /mnt/Theme ]; then
+            mv /mnt/Themes /mnt/Theme || warn "cannot rename Themes"
+        fi
+        if [ ! -e /mnt/Theme ] && mkdir /mnt/Theme; then
+            for pack in /usr/share/t113boy/*.t113theme; do
+                [ -f "$pack" ] || continue
+                cp "$pack" /mnt/Theme/ || warn "cannot install $pack"
+            done
+        fi
+        mkdir -p /mnt/N64 /mnt/Theme /mnt/Gallery /mnt/Music /mnt/Wallpapers || warn "cannot create media folders"
+        if [ -f /usr/share/miyoo64/README.txt ] && [ ! -e /mnt/N64/README.txt ]; then
+            cp /usr/share/miyoo64/README.txt /mnt/N64/ || warn "cannot copy Miyoo64 guide"
+        fi
+        if [ -d /mnt/Themes ] && [ -d /mnt/Theme ]; then
+            for file in /mnt/Themes/*.[tT]113[tT][hH][eE][mM][eE]; do
+                [ -f "$file" ] && [ ! -e "/mnt/Theme/${file##*/}" ] || continue
+                cp "$file" /mnt/Theme/ || warn "cannot migrate $file"
+            done
+        fi
+    fi
 
     # Check if there is a firmware update file
     if [ -f /mnt/FunKey-*.fwu ]; then
@@ -137,7 +156,7 @@ is_usb_data_connected () {
     local udc_state=$(cat /sys/class/udc/4100000.udc-controller/state)
 
     #if [ "x${udc_state}" = "xconfigured" -a "${usb_present}" -eq 1 ]; then
-    if [ "${udc_state}" = "configured" -a "${usb_present}" -eq 1 ]; then
+    if [ "${udc_state}" = "configured" ]; then
 
 	# Connected succesfully to a host
 	echo "yes"

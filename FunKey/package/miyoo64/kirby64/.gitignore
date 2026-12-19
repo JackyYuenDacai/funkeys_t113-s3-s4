@@ -1,0 +1,17 @@
+# Private builds and disposable gameplay tests
+__pycache__/
+*.z64
+*.n64
+*.v64
+*.zip
+*.ppm
+*.wav
+*.bin
+*.o
+/funcs/
+/hh/
+/obj/
+/board/
+/test/
+/kirby64
+/kirby-test

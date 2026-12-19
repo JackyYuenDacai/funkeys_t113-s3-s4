@@ -3,12 +3,16 @@
 # Starts dropbear sshd.
 #
 
-[ -f /mnt/usbnet ] || exit 0
 # Allow a few customizations from a config file
 test -r /etc/default/dropbear && . /etc/default/dropbear
 
 start() {
-	DROPBEAR_ARGS="$DROPBEAR_ARGS -R"
+	[ -f /mnt/usbnet ] || return 0
+	# Only listen on the USB gadget's address. dhcpcd.exit-hook retries
+	# when a lease arrives after this init script.
+	usb_ip=$(ip -4 -o addr show dev usb0 scope global 2>/dev/null |
+		awk '$3 == "inet" {split($4,a,"/"); print a[1]; exit}')
+	[ -n "$usb_ip" ] || return 0
 
 	# If /etc/dropbear is a symlink to /var/run/dropbear, and
 	#   - the filesystem is RO (i.e. we can not rm the symlink),
@@ -30,13 +34,14 @@ start() {
 	printf "Starting dropbear sshd: "
 	umask 077
 
-	start-stop-daemon -S -q -p /var/run/dropbear.pid \
-		--exec /usr/sbin/dropbear -- $DROPBEAR_ARGS
+	start-stop-daemon -S -q -o -p /var/run/dropbear.pid \
+		--exec /usr/sbin/dropbear -- -R -p "$usb_ip:22" $DROPBEAR_ARGS
 	[ $? = 0 ] && echo "OK" || echo "FAIL"
 }
 stop() {
+	[ -s /var/run/dropbear.pid ] || return 0
 	printf "Stopping dropbear sshd: "
-	start-stop-daemon -K -q -p /var/run/dropbear.pid
+	start-stop-daemon -K -q -o -x /usr/sbin/dropbear -p /var/run/dropbear.pid
 	[ $? = 0 ] && echo "OK" || echo "FAIL"
 }
 restart() {

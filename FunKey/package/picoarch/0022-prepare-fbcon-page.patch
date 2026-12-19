@@ -1,0 +1,14 @@
+Select the visible SDL software page before the first video mode is set.
+
+--- a/plat_sdl.c
++++ b/plat_sdl.c
+@@ -598,6 +598,9 @@
+ 	plat_sound_write = plat_sound_write_nearest;
+ 
+ 	SDL_Init(SDL_INIT_VIDEO);
++	char driver[32];
++	if (SDL_VideoDriverName(driver, sizeof(driver)) && !strcmp(driver, "fbcon"))
++		de_prepare_fbcon();
+ 	screen = SDL_SetVideoMode(SCREEN_WIDTH, SCREEN_HEIGHT, SCREEN_BPP * 8, SDL_SWSURFACE);
+ 	if (screen == NULL) {
+ 		PA_ERROR("%s, failed to set video mode\n", __func__);

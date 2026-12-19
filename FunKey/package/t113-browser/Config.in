@@ -1,0 +1,15 @@
+config BR2_PACKAGE_T113_BROWSER
+	bool "T113Boy web browser"
+	depends on BR2_USE_MMU && BR2_TOOLCHAIN_HAS_THREADS
+	select BR2_PACKAGE_DEJAVU
+	select BR2_PACKAGE_DEJAVU_SANS
+	select BR2_PACKAGE_DEJAVU_MONO
+	select BR2_PACKAGE_DEJAVU_SERIF
+	select BR2_PACKAGE_FONTS_DROID
+	select BR2_PACKAGE_FREETYPE
+	select BR2_PACKAGE_EXPAT
+	select BR2_PACKAGE_JPEG
+	select BR2_PACKAGE_LIBPNG
+	help
+	  Standalone NetSurf browser for the T113Boy RGB565 framebuffer,
+	  with touch input and a keyboard for editable text fields.

@@ -18,9 +18,10 @@ for i in /etc/profile.d/*.sh ; do
 		. $i
 	fi
 done
-insmod /usr/local/sbin/mypoweroff.ko
-#set defualt machine date
-date -s 2024-03-16
+# T113Boy power control belongs to the STM32 driver loaded by S04modules.
+if [ "$(cat /sys/bus/i2c/devices/0-0067/name 2>/dev/null)" != pmhid ]; then
+	insmod /usr/local/sbin/mypoweroff.ko
+fi
 ulimit -c unlimited
 #grep debugfs /proc/filesystems && mount -t debugfs none /sys/kernel/debug
 alias usbhost="cat /sys/devices/platform/soc@3000000/soc@3000000:usbc0@0/usb_host"

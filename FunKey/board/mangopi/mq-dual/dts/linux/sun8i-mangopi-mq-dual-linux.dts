@@ -33,8 +33,9 @@
 		regulator-min-microvolt = <5000000>;
 		regulator-max-microvolt = <5000000>;
 		regulator-enable-ramp-delay = <1000>;
-		gpio = <&pio PB 3 GPIO_ACTIVE_HIGH>;
+		gpio = <&pio PD 12 GPIO_ACTIVE_HIGH>;
 		enable-active-high;
+		regulator-always-on;
 	};
 
 	bat: battery {
@@ -133,7 +134,11 @@
 		pins = "PG11";
 		function = "clk_fanout1";
 	};
-
+	pmhid_int_pin: pmhid_int_pin {
+        pins = "PE8";
+        function = "gpio_in";
+        bias-pull-up;
+    };
 	lvds0_pins_a: lvds0@0 {
 		allwinner,pins  = "PD0", "PD1", "PD2", "PD3", "PD4", "PD5", "PD6", "PD7", "PD8", "PD9";
 		allwinner,pname = "PD0", "PD1", "PD2", "PD3", "PD4", "PD5", "PD6", "PD7", "PD8", "PD9";
@@ -224,27 +229,25 @@
 	};
 
 	twi2_pins_a: twi2@0 {
-		pins = "PE12", "PE13";
+		pins = "PD20", "PD21";
 		function = "twi2";
 		drive-strength = <10>;
 	};
 
 	twi2_pins_b: twi2@1 {
-		pins = "PE12", "PE13";
+		pins = "PD20", "PD21";
 		function = "gpio_in";
 	};
 
 	twi3_pins_a: twi3@0 {
-		/* pins = "PE16", "PE17"; */
-		/* pins = "PG10", "PG11"; */
+
 		pins = "PB6", "PB7";
 		function = "twi3";
 		drive-strength = <10>;
 	};
 
 	twi3_pins_b: twi3@1 {
-		/* pins = "PE16", "PE17"; */
-		/* pins = "PG10", "PG11"; */
+
 		pins = "PB6", "PB7";
 		function = "gpio_in";
 	};
@@ -273,7 +276,29 @@
 		function = "gpio_in";
 	};
 
+	can0_pins_a: can0_pins_a@0 {
+		pins = "PB2", "PB3";
+		function = "can0";
+		drive-strength = <10>;
+		bias-pull-up;
+	};
 
+	can0_pins_b: can0_pins_b@1 {
+		pins = "PB2", "PB3";
+		function = "gpio_in";
+	};
+
+	can1_pins_a: can1_pins_a@0 {
+		pins = "PB4", "PB5";
+		function = "can1";
+		drive-strength = <10>;
+		bias-pull-up;
+	};
+
+	can1_pins_b: can1_pins_b@1 {
+		pins = "PB4", "PB5";
+		function = "gpio_in";
+	};
 	dmic_pins_a: dmic@0 {
 		/* DMIC_PIN: CLK, DATA0, DATA1, DATA2, DATA3*/
 		pins = "PB12", "PB11", "PB10", "PE14", "PB8";
@@ -532,7 +557,7 @@
 	pinctrl-names = "default", "sleep";
 	pinctrl-0 = <&uart1_pins_a>;
 	pinctrl-1 = <&uart1_pins_b>;
-	status = "disabled";
+	status = "okay";
 };
 
 &uart2 {
@@ -550,24 +575,16 @@
 };
 
 &sdc2 {
-	non-removable;
 	bus-width = <4>;
-	mmc-ddr-1_8v;
-	mmc-hs200-1_8v;
+	non-removable;
+	broken-cd;
+	cd-used-24M;
+	cap-sd-highspeed;
 	no-sdio;
-	no-sd;
-	ctl-spec-caps = <0x308>;
-	cap-mmc-highspeed;
 	sunxi-power-save-mode;
-	sunxi-dis-signal-vol-sw;
-	mmc-bootpart-noacc;
 	max-frequency = <150000000>;
-	/*vmmc-supply = <&reg_dcdc1>;*/
-	/*emmc io vol 3.3v*/
-	/*vqmmc-supply = <&reg_aldo1>;*/
-	/*emmc io vol 1.8v*/
-	/*vqmmc-supply = <&reg_eldo1>;*/
-	status = "disabled";
+	ctl-spec-caps = <0x8>;
+	status = "okay";
 };
 
 &sdc0 {
@@ -617,35 +634,7 @@
 	status = "okay";
 };
 
-// &twi0 {
-// 	clock-frequency = <400000>;
-// 	pinctrl-0 = <&twi0_pins_a>;
-// 	pinctrl-1 = <&twi0_pins_b>;
-// 	pinctrl-names = "default", "sleep";
-// 	twi_drv_used = <0>;
-// 	dmas = <&dma 43>, <&dma 43>;
-// 	dma-names = "tx", "rx";
-// 	status = "disabled";
-//         ctp@14 {
-//                 compatible = "allwinner,goodix";
-//                 device_type = "ctp";
-//                 reg = <0x14>;
-//                 status = "disabled";
-//                 ctp_name = "gt9xxnew_ts";
-//                 ctp_twi_id = <0x2>;
-//                 ctp_twi_addr = <0x14>;
-//                 ctp_screen_max_x = <0x320>;
-//                 ctp_screen_max_y = <0x1e0>;
-//                 ctp_revert_x_flag = <0x0>;
-//                 ctp_revert_y_flag = <0x0>;
-//                 ctp_exchange_x_y_flag = <0x0>;
-//                 ctp_int_port = <&pio PB 6 GPIO_ACTIVE_HIGH>;
-//                 ctp_wakeup = <&pio PB 7 GPIO_ACTIVE_HIGH>;
-//                 /*ctp-supply = <&reg_aldo2>;*/
-//                 /*ctp_power_ldo = <&reg_aldo2>;*/
-//                 /*ctp_power_ldo_vol = <3300>;*/
-//         };
-// };
+ 
 
 &twi0 {
 	clock-frequency = <400000>;
@@ -657,62 +646,18 @@
 	// dma-names = "tx", "rx";
 	status = "okay";
 
-	axp209: pmic@34 {
-		compatible = "x-powers,axp209";
-		reg = <0x34>;
+	t113boy-pmhid@67 {
+		compatible = "t113boy,pmhid";
+		reg = <0x67>;
 		interrupt-parent = <&pio>;
-		//interrupts = <1 5 IRQ_TYPE_EDGE_FALLING>;
-		interrupts = < PB 5 IRQ_TYPE_EDGE_FALLING>;
-		interrupt-controller;
-		#interrupt-cells = <1>;
+		interrupts = < PE 8 IRQ_TYPE_EDGE_RISING>;
+		pinctrl-0 = <&pmhid_int_pin>;
+        pinctrl-names = "default";
+		status = "okay";
 	};	
 };
 
-#include "axp209.dtsi"
-
-&ac_power_supply {
-	status = "okay";
-};
-
-&axp_gpio {
-	status = "okay";
-};
-
-&battery_power_supply {
-	status = "okay";
-	monitored-battery = <&bat>;
-};
-
-&usb_power_supply {
-	status = "okay";
-};
-
-&reg_dcdc2 {
-	regulator-always-on;
-	regulator-min-microvolt = <1000000>;
-	regulator-max-microvolt = <1400000>;
-	regulator-name = "vdd-cpu-sys-ephy";
-};
-
-&reg_dcdc3 {
-	regulator-always-on;
-	regulator-min-microvolt = <3000000>;
-	regulator-max-microvolt = <3450000>;
-	regulator-name = "vcc-io-ephy-mcsi-usb";
-};
-
-&reg_ldo1 {
-	regulator-min-microvolt = <3000000>;
-	regulator-max-microvolt = <3600000>;
-	regulator-name = "vcc-rtc";
-};
-
-&reg_ldo2 {
-	regulator-always-on;
-	regulator-min-microvolt = <2800000>;
-	regulator-max-microvolt = <3300000>;
-	regulator-name = "avcc-pll";
-};
+ 
 
 // &reg_vcc3v0 {
 // 	regulator-always-on;
@@ -742,10 +687,58 @@
 	pinctrl-0 = <&twi2_pins_a>;
 	pinctrl-1 = <&twi2_pins_b>;
 	pinctrl-names = "default", "sleep";
-	twi_drv_used = <1>;
-	dmas = <&dma 45>, <&dma 45>;
-	dma-names = "tx", "rx";
-	status = "disabled";
+	//twi_drv_used = <1>;
+	//dmas = <&dma 45>, <&dma 45>;
+	//dma-names = "tx", "rx";
+	status = "okay";
+
+	sw42000_sub: sw42000_sub@28 {
+        status = "okay";
+        compatible = "lge_sub,sw42000_sub";
+        reg = <0x28>;
+
+        irqflags = <IRQ_TYPE_EDGE_FALLING>;
+        reset-gpio = <&pio PD 22 GPIO_ACTIVE_LOW>;
+        irq-gpio = <&pio PB 7 GPIO_ACTIVE_LOW>;
+
+        /* Caps */
+        max_x = <1080>;
+        max_y = <1240>;
+        max_pressure = <0xff>;
+        max_width_major = <1080>;
+        max_width_minor = <1240>;
+        max_orientation = <90>;
+        max_id = <10>;
+        hw_reset_delay = <40>;
+        sw_reset_delay = <40>;
+
+        /* role */
+        use_lpwg = <1>;
+        use_lpwg_test = <1>;
+        hide_coordinate = <1>;
+        use_activepen_status = <0>;
+        use_film_status = <1>;
+        use_dex_mode = <1>;
+
+        /* Firmware */
+        fw_image = "touch/winglm/V1W39WING_v0.18.img";
+        panel_spec = "touch/winglm/wing_sw42000_limit.txt";
+        panel_spec_mfts_folder = "touch/winglm/wing_sw42000_limit.txt";
+		//&pio PD 22 GPIO_ACTIVE_LOW>;
+        /* Performance Test */
+        use_perf_test = <1>;
+        test_delay = <8>;
+        test_pressure = <50>;
+        test_width = <100>;
+        click_test_x = <180>;
+        click_test_y = <838>;
+        v_drag_test_x = <144>;
+        v_drag_test_start_y = <2103>;
+        v_drag_test_end_y = <1216>;
+        h_drag_test_start_x = <1163>;
+        h_drag_test_end_x = <276>;
+        h_drag_test_y = <2284>;
+    };
 };
 
 &twi3 {
@@ -804,7 +797,7 @@
 		reg = <0x0>;
 		spi-rx-bus-width = <0x4>;
 		spi-tx-bus-width = <0x4>;
-		status = "okay";
+		status="disabled";
 	};
 };
 
@@ -845,11 +838,11 @@
 	status	= "disabled";
 };
 
-&s_cir0 {
+/*&s_cir0 {
 	pinctrl-names = "default";
 	pinctrl-0 = <&s_cir0_pins_a>;
 	status = "okay";
-};
+};*/
 
 &ir1 {
 	pinctrl-names = "default";
@@ -926,46 +919,51 @@
 		power_en;
 		pinctrl-0 = <&wlan_pins_a>;
 		pinctrl-names = "default";
-		status        = "disabled";
+		status        = "okay";
 
 		wlan: wlan@0 {
 			compatible    = "allwinner,sunxi-wlan";
 			clock-names = "32k-fanout1";
 			clocks = <&ccu CLK_FANOUT1_OUT>;
 			wlan_busnum    = <0x1>;
-			wlan_regon    = <&pio PB 7 GPIO_ACTIVE_HIGH>;
+			wlan_regon    = <&pio PG 12 GPIO_ACTIVE_HIGH>;
 			wlan_hostwake  = <&pio PG 10 GPIO_ACTIVE_HIGH>;
 			/*wlan_power    = "VCC-3V3";*/
 			/*wlan_power_vol = <3300000>;*/
 			/*interrupt-parent = <&pio>;
 			interrupts = < PG 10 IRQ_TYPE_LEVEL_HIGH>;*/
 			wakeup-source;
-
+			status        = "okay";
 		};
 
 		bt: bt@0 {
 			compatible    = "allwinner,sunxi-bt";
-			pinctrl-0 = <&wlan_pins_a>;
-			pinctrl-names = "default";
 			clock-names = "32k-fanout1";
 			clocks = <&ccu CLK_FANOUT1_OUT>;
 			/*bt_power_num = <0x01>;*/
 			/*bt_power      = "axp803-dldo1";*/
 			/*bt_io_regulator = "axp803-dldo1";*/
 			/*bt_io_vol = <3300000>;*/
-			/*bt_power_vol = <330000>;*/
-			bt_rst_n      = <&pio PB 6 GPIO_ACTIVE_LOW>;
+			bt_rst_n      = <&pio PG 15 GPIO_ACTIVE_LOW>;
 			status        = "okay";
 		};
 	};
 
-	// btlpm: btlpm@0 {
-	// 	compatible  = "allwinner,sunxi-btlpm";
-	// 	uart_index  = <0x1>;
-	// 	bt_wake     = <&pio PB 5 GPIO_ACTIVE_HIGH>;
-	// 	bt_hostwake = <&pio PB 4 GPIO_ACTIVE_HIGH>;
-	// 	status      = "okay";
-	// };
+	btlpm: btlpm@0 {
+		compatible  = "allwinner,sunxi-btlpm";
+		uart_index  = <0x1>;
+		bt_wake     = <&pio PG 13 GPIO_ACTIVE_HIGH>;
+		bt_hostwake = <&pio PG 14 GPIO_ACTIVE_HIGH>;
+		status      = "okay";
+	};
+
+	addr_mgt: addr_mgt@0 {
+		compatible     = "allwinner,sunxi-addr_mgt";
+		type_addr_wifi = <0x0>;
+		type_addr_bt   = <0x0>;
+		type_addr_eth  = <0x0>;
+		status         = "okay";
+	};
 };
 
 &vind0 {
@@ -1101,6 +1099,8 @@ chn_cfg_mode     : Hardware DE channel allocation config. 0:single display with 
                    display, 2:dual display with 3 channel in main display and 3 channel in second
                    in display.
 ----------------------------------------------------------------------------------*/
+
+
 &disp {
 	disp_init_enable         = <1>;
 	disp_mode                = <0>;
@@ -1133,9 +1133,9 @@ chn_cfg_mode     : Hardware DE channel allocation config. 0:single display with 
 	degree0					 = <0>;
 	fb0_format               = <10>;
 	fb0_buffer_num           = <2>;	
-	/*fb0_width                = <800>;*/
-	/*fb0_height               = <480>;*/  /*read from lcd*/
-	fb1_format               = <10>;
+	//fb0_width                = <0>;
+	//fb0_height               = <0>;
+	fb1_format               = <9>;
 	fb1_width                = <0>;
 	fb1_height               = <0>;
 	chn_cfg_mode             = <1>;
@@ -1147,7 +1147,9 @@ chn_cfg_mode     : Hardware DE channel allocation config. 0:single display with 
 /*	eldo3-supply = <&reg_eldo3>;*/
 	/*VCC-PD*/
 /*	dcdc1-supply = <&reg_dcdc1>;*/
-};
+}; 
+ 
+ 
 
 /*----------------------------------------------------------------------------------
 ;tv configuration
@@ -1223,74 +1225,32 @@ pull up or pull down(default 0), driver level(default 1), data>
 ;For lvds1: use lvds1_pins_a  and lvds1_pins_b instead
 ;For lvds0: use lvds0_pins_a  and lvds0_pins_b instead
 ;----------------------------------------------------------------------------------*/
+
 &lcd0 {
 	lcd_used            = <1>;					// 启用lcd		
-
-	lcd_driver_name     = "default_lcd";		// 使用 default_lcd 驱动
+	lcd_model_name = "g1392";
+	lcd_driver_name     = "g1392";		// 使用 default_lcd 驱动
 	lcd_backlight       = <50>;
-	lcd_if              = <0>;					// 0:rgb 4:dsi
+	lcd_if              = <4>;					// 0:rgb 4:dsi
 
-	lcd_x               = <480>;				// 宽度
-	lcd_y               = <320>;				// 高度
-	lcd_width           = <480>;				// 屏幕物理宽度，单位 mm
-	lcd_height          = <320>;					// 屏幕物理高度，单位 mm
-	lcd_dclk_freq       = <49>;					// 屏幕时钟，单位 MHz
+	lcd_x               = <1080>;				// 宽度
+	lcd_y               = <1240>;				// 高度
+	lcd_width           = <65>;				// 屏幕物理宽度，单位 mm
+	lcd_height          = <75>;					// 屏幕物理高度，单位 mm
+	lcd_dclk_freq       = <88>;					// 屏幕时钟，单位 MHz
 
-	lcd_pwm_used        = <1>;					// 启用背光 PW
+	lcd_pwm_used        = <0>;					// 启用背光 PW
 	lcd_pwm_ch          = <7>;					// 使用 PWM 通道 7
 	lcd_pwm_freq        = <50000>;				// PWM 频率，单位 Hz
 	lcd_pwm_pol         = <1>;					// 背光 PWM 的极性	
 	//lcd_pwm_max_limit   = <255>;          	// 背光 PWM 的最大值（<=255）
 
-	lcd_hbp             = <2>;					// hsync back porch(pixel) + hsync plus width(pixel);
-	lcd_ht              = <486>;				// hsync total cycle(pixel)
-	lcd_hspw            = <2>;					// hsync plus width(pixel)	
-	lcd_vbp             = <20>;					// vsync back porch(line) + vysnc plus width(line)
-	lcd_vt              = <342>;				// vsync total cycle(line)
-	lcd_vspw            = <2>;					// vsync plus width(pixel)
-
-	lcd_lvds_if         = <0>;
-	lcd_lvds_colordepth = <1>;
-	lcd_lvds_mode       = <0>;
-	lcd_frm             = <0>;					// 0:关闭; 1:启用rgb666抖动; 2:启用rgb656抖动
-	lcd_io_phase        = <0x0000>;
-	lcd_gamma_en        = <0>;
-	lcd_bright_curve_en = <0>;
-	lcd_cmap_en         = <0>;
-
-	deu_mode            = <0>;
-	lcdgamma4iep        = <22>;
-	smart_color         = <90>;
-
-	pinctrl-0 = <&rgb18_pins_a>;
-	pinctrl-1 = <&rgb18_pins_b>;	
-};
-/*
-&lcd0 {
-	lcd_used            = <1>;
-
-	lcd_driver_name     = "he0801a068";
-	lcd_backlight       = <50>;
-	lcd_if              = <4>;
-
-	lcd_x               = <800>;
-	lcd_y               = <1280>;
-	lcd_width           = <800>;
-	lcd_height          = <1280>;
-	lcd_dclk_freq       = <78>;
-
-	lcd_pwm_used        = <1>;
-	lcd_pwm_ch          = <7>;
-	lcd_pwm_freq        = <50000>;
-	lcd_pwm_pol         = <1>;
-	lcd_pwm_max_limit   = <255>;
-
-	lcd_hbp             = <149>;
-	lcd_ht              = <978>;
-	lcd_hspw            = <16>;
-	lcd_vbp             = <7>;
-	lcd_vt              = <1329>;
-	lcd_vspw            = <5>;
+	lcd_hbp             = <44>;					// hbp(全志)=hbp(屏)+hs;  hsync back porch(pixel) + hsync plus width(pixel);
+	lcd_ht              = <1164>;				// 1080+28+4+36 hsync total cycle(pixel)
+	lcd_hspw            = <4>;					// hsync plus width(pixel)	
+	lcd_vbp             = <24>;					// vbp(全志)=vbp(屏)+vs;  vsync back porch(line) + vysnc plus width(line)
+	lcd_vt              = <1280>;				// 1240+8+16+4vsync total cycle(line)
+	lcd_vspw            = <4>;					// vsync plus width(pixel)
 
 	lcd_dsi_lane        = <4>;
 	lcd_dsi_if          = <0>;
@@ -1305,11 +1265,23 @@ pull up or pull down(default 0), driver level(default 1), data>
 	deu_mode            = <0>;
 	lcdgamma4iep        = <22>;
 	smart_color         = <90>;
+ 
 
-	lcd_gpio_0 = <&pio PG 13 GPIO_ACTIVE_HIGH>;
+	lcd_gpio_0 = <&pio PB 6 GPIO_ACTIVE_LOW>;
 	pinctrl-0 = <&dsi4lane_pins_a>;
 	pinctrl-1 = <&dsi4lane_pins_b>;
-};*/
+};
+/*
+H Total 1080
+HBP 36
+HFP 28
+HSW 4
+Vertical resolution 1240
+VBP 8
+VFP 16
+VSW
+*/
+ 
 /*
 &lcd0 {
 	lcd_used            = <1>;
@@ -1522,11 +1494,11 @@ pull up or pull down(default 0), driver level(default 1), data>
 &usbc0 {
 	device_type = "usbc0";
 	usb_port_type = <0x0>;
-	usb_detect_type = <0x1>;
+	usb_detect_type = <0x2>;
 	usb_detect_mode = <0>;
-	usb_id_gpio = <&pio PB 6 GPIO_ACTIVE_HIGH>;
-	enable-active-high;
-	usb_det_vbus_gpio = <&pio PB 2 GPIO_ACTIVE_HIGH>;
+	//usb_id_gpio = <&pio PE 1 GPIO_ACTIVE_HIGH>;
+	//enable-active-high;
+	//usb_det_vbus_gpio = <&pio PB 2 GPIO_ACTIVE_HIGH>;
 	usb_wakeup_suspend = <0>;
 	usb_serial_unique = <0>;
 	usb_serial_number = "20080411";
@@ -1544,9 +1516,6 @@ pull up or pull down(default 0), driver level(default 1), data>
 
 &usbc1 {
 	device_type = "usbc1";
-	usb_port_type = <0x01>;
-	sb_detect_type = <0x1>;
-	usb_regulator_io = "nocare";
 	usb_wakeup_suspend = <0>;
 	status = "okay";
 };
@@ -1604,4 +1573,10 @@ pull up or pull down(default 0), driver level(default 1), data>
 	allwinner,filter-type = <0x1>;
 	allwinner,ts-attached;
 	status = "disabled";
+};
+&can1 {
+	pinctrl-names = "default", "sleep";
+	pinctrl-0 = <&can1_pins_a>;
+	pinctrl-1 = <&can1_pins_b>;
+	status = "okay";
 };

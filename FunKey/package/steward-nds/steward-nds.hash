@@ -1,0 +1,5 @@
+sha256  565b2d12a64f61c784782aedf6af4f04d32fd84580862d5c01a2527be8655c55  steward-nds-1f1569869d750dd66a8241f7718a5dcf42d64aee.tar.gz
+sha256  32c1f1f7caf37a55828e3a727b3e862f5cb145b0452427535109427bd59e3109  libasound2_1.2.6.1-1ubuntu1_armhf.deb
+sha256  5a7d27c7f0290e8b4483cca5565b32f2bc31776f68b03d32882e2be8d8e8cf75  libbrotli1_1.0.9-2build6_armhf.deb
+sha256  027d2c2cda0074e8a76bec640cd5411ac451ff012dcd67bc7d8d1ca31b6cb7ba  libfreetype6_2.11.1+dfsg-1build1_armhf.deb
+sha256  eb6707eeee6832eccecfa7c42a05eb26fd8bf8d6569147cd2d2c7ccef34f7c74  libjson-c-dev_0.15-2build4_armhf.deb

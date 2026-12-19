@@ -202,6 +202,7 @@ copy_files_to_usb_partition () {
 
     # Copy freware games and other necessary mnt files
     unzip -q -o /usr/local/share/mnt_files.zip -d /mnt/
+    mkdir -p /mnt/NDS /mnt/N64
     #tar xf /usr/local/share/mnt_files.tar.gz -C /mnt/
 
     # Copy OPKs
