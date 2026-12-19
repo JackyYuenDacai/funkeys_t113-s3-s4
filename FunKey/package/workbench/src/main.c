@@ -472,7 +472,7 @@ static int run(struct pollfd *inputs, int *count)
         uint32_t now = (uint32_t)ts.tv_sec * 1000u + (uint32_t)ts.tv_nsec / 1000000u;
         if (last) lv_tick_inc(now - last);
         last = now;
-        if (pmhid_fd >= 0 && now - last_stick >= 50) {
+        if (!wb_sleeping() && pmhid_fd >= 0 && now - last_stick >= 50) {
             last_stick = now;
             for (int i = 0; i < *count; ++i)
                 if (inputs[i].fd == pmhid_fd) onboard_stick(&pads[i]);
@@ -481,6 +481,7 @@ static int run(struct pollfd *inputs, int *count)
         uint32_t delay = lv_timer_handler();
         /* Bound the idle wait for nonblocking serial and CAN reads. */
         int wait = delay > 20 ? 20 : (delay ? (int)delay : 1);
+        if (wb_sleeping()) wait = 250;
         inputs[*count] = (struct pollfd){.fd = watch, .events = POLLIN};
         if (poll(inputs, *count + 1, wait) < 0) {
             if (errno == EINTR) continue;

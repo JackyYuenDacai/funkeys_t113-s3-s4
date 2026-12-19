@@ -30,7 +30,8 @@ static const char *const titles[] = {
     [PAGE_CONNECTIONS] = "Connections", [PAGE_UTILITIES] = "Utilities",
     [PAGE_UTILITY] = "Utility", [PAGE_GESTURES] = "System gestures",
     [PAGE_SOUNDS] = "Sound effects", [PAGE_QUICK] = "System Menu",
-    [PAGE_BATTERY] = "Battery", [PAGE_CONTROLLER] = "Controllers"
+    [PAGE_BATTERY] = "Battery", [PAGE_CONTROLLER] = "Controllers",
+    [PAGE_POWER] = "Power", [PAGE_SLEEP] = ""
 };
 static const enum page tools[] = {
     PAGE_CAN, PAGE_SERIAL, PAGE_I2C, PAGE_GPIO, PAGE_LOGS,
@@ -41,6 +42,8 @@ static bool has_touch;
 static struct {
     enum page page;
     enum page battery_origin;
+    bool power_settings, powering_down;
+    int confirm_power;
     bool done, from_tools, games_first, dirty;
     int utility, volume;
     bool quick, overlay, legacy, native;
@@ -48,20 +51,25 @@ static struct {
     int quick_row, picture;
     char quick_message[WB_COLS];
     bool utility_storage, utility_boot;
-    int tile, tool, row, count, log_pos, battery;
+    int tile, tool, row, count, log_pos, battery, controller_battery;
     uint32_t last_draw, last_power;
     char message[WB_COLS], filename[WB_COLS];
     char rows[(WB_SERIAL_BYTES + WB_BYTES_PER_ROW - 1) / WB_BYTES_PER_ROW][WB_COLS];
 } state;
 
-enum { BATTERY_ROW = 7, CONTROLLER_ROW = 8, SETTINGS_ROWS = 9, QUICK_ROWS = 7 };
+enum { BATTERY_ROW = 7, CONTROLLER_ROW = 8, POWER_ROW = 9, SETTINGS_ROWS = 10, QUICK_ROWS = 8 };
+enum { SCREEN_SLEEP, RESTART, POWER_OFF, POWER_ACTIONS, CONFIRM_ROW };
+static const char *const power_names[] = {"Screen sleep", "Restart", "Power off"};
 
 uint32_t wb_millis(void) { return lv_tick_get(); }
 
 static void update_battery(void)
 {
     state.last_power = lv_tick_get();
-    if (battery_tick() || state.battery != battery_level()) state.dirty = true;
+    int controller = controller_battery();
+    if (battery_tick() || state.battery != battery_level() || controller != state.controller_battery)
+        state.dirty = true;
+    state.controller_battery = controller;
     state.battery = battery_level();
 }
 
@@ -92,6 +100,10 @@ static void load_rows(void)
 
 static void enter(enum page page)
 {
+    if (page == PAGE_POWER) {
+        if (state.page != PAGE_SLEEP) state.power_settings = state.page == PAGE_SETTINGS;
+        state.confirm_power = 0;
+    }
     if (page == PAGE_BATTERY) state.battery_origin = state.page;
     if (state.page == PAGE_CONTROLLER) controller_leave();
     if (debug_page())
@@ -155,6 +167,26 @@ static void make_view(struct view *v)
         return;
     }
     switch (state.page) {
+    case PAGE_SLEEP: break;
+    case PAGE_POWER:
+        if (state.powering_down) {
+            SET(v->title, "%s", state.confirm_power == RESTART ? "Restarting..." : "Powering off...");
+            SET(v->subtitle, "Please wait");
+            v->hint[0] = 0;
+        } else if (state.confirm_power) {
+            SET(v->title, "%s T113Boy?", power_names[state.confirm_power]);
+            SET(v->subtitle, "Unsaved changes may be lost.");
+            SET(v->lines[0], "Cancel");
+            SET(v->lines[CONFIRM_ROW], "%s", power_names[state.confirm_power]);
+            v->selected = state.row;
+        } else {
+            SET(v->subtitle, "Screen sleep keeps Linux running. Tap or press A to wake.");
+            for (int i = 0; i < POWER_ACTIONS; ++i)
+                SET(v->lines[i], "%s", power_names[i]);
+            SET(v->lines[5], "%.44s", state.message);
+            v->selected = state.row;
+        }
+        break;
     case PAGE_BATTERY: battery_view(v); break;
     case PAGE_CONTROLLER: controller_view(v); break;
     case PAGE_UTILITY:
@@ -182,7 +214,7 @@ static void make_view(struct view *v)
         SET(v->lines[9], "%.44s", state.message);
         break;
     case PAGE_SETTINGS:
-        SET(v->subtitle, "Startup, connections and controls");
+        SET(v->subtitle, "%.60s", state.message[0] ? state.message : "Startup, connections and controls");
         SET(v->lines[0], "t113boy-startup  %s", state.games_first ? "" : "[selected]");
         SET(v->lines[1], "Classic      %s", state.games_first ? "[selected]" : "");
         SET(v->lines[2], "Wi-Fi");
@@ -192,9 +224,9 @@ static void make_view(struct view *v)
         SET(v->lines[6], "Sound effects");
         SET(v->lines[BATTERY_ROW], "Battery dashboard");
         SET(v->lines[CONTROLLER_ROW], "Controller manager");
+        SET(v->lines[POWER_ROW], "Power");
         if (state.row < 2)
             SET(v->hint, "Hold Start or touch at boot for Startup");
-        SET(v->lines[9], "%.44s", state.message);
         v->selected = state.row;
         break;
     case PAGE_BUTTONS:
@@ -259,11 +291,13 @@ static void refresh(void)
         } else {
             SET(v.lines[5], "Settings");
             SET(v.lines[6], "Home");
+            SET(v.lines[7], "Power");
         }
         if (state.picture >= 0) SET(v.lines[8], "Picture brightness    %d", state.picture);
         SET(v.lines[9], "%s", state.quick_message);
         SET(v.hint, "D-pad Move       A Select       B Resume");
     } else make_view(&v);
+    v.controller_battery = state.controller_battery;
     v.low_battery = battery_low();
     if (v.low_battery && state.quick && !state.confirm_exit)
         SET(v.subtitle, "%s battery (%d%%)   Save now and connect power",
@@ -273,9 +307,25 @@ static void refresh(void)
     state.last_draw = lv_tick_get();
 }
 
+bool wb_sleeping(void) { return state.page == PAGE_SLEEP; }
+
+static void wake_screen(void)
+{
+    enter(PAGE_POWER);
+    update_battery();
+    refresh();
+}
+
 void wb_system_menu(void)
 {
-    if (state.done || wb_play_pending()) return;
+    if (state.done || wb_play_pending() || state.powering_down) return;
+    if (wb_sleeping()) { wake_screen(); return; }
+    if (state.confirm_power) {
+        state.row = state.confirm_power;
+        state.confirm_power = 0;
+        refresh();
+        return;
+    }
     if (state.overlay && state.quick) { state.done = true; return; }
     state.quick = !state.quick;
     state.quick_row = 0;
@@ -333,7 +383,8 @@ static void quick_key(enum key key)
     } else if (key == WB_A) {
         state.quick = state.from_tools = state.utility_storage = state.utility_boot = false;
         if (state.quick_row == 5) state.tile = COUNT(home)-1;
-        enter(state.quick_row == 5 ? PAGE_SETTINGS : PAGE_HOME);
+        enter(state.quick_row == 5 ? PAGE_SETTINGS : state.quick_row == 7 ? PAGE_POWER : PAGE_HOME);
+        if (state.quick_row == 7) state.power_settings = false;
     }
 }
 
@@ -342,6 +393,7 @@ void wb_init(void)
     memset(&state, 0, sizeof(state));
     controller_init();
     battery_init();
+    state.controller_battery = controller_battery();
     state.battery = battery_level();
     state.last_power = lv_tick_get();
 #ifdef WB_PC
@@ -422,10 +474,46 @@ static void list_key(enum key key)
     if (state.row < 0) state.row = 0;
 }
 
+static void power_key(enum key key)
+{
+    bool prev = key == WB_UP || key == WB_LEFT;
+    if (prev || key == WB_DOWN || key == WB_RIGHT) {
+        if (state.confirm_power) state.row = state.row ? 0 : CONFIRM_ROW;
+        else state.row = (state.row + (prev ? POWER_ACTIONS-1 : 1)) % POWER_ACTIONS;
+        state.message[0] = 0;
+        return;
+    }
+    if (key != WB_A && key != WB_B) return;
+    if (state.confirm_power) {
+        if (key == WB_A && state.row == CONFIRM_ROW) {
+            state.powering_down = true;
+            refresh();
+            lv_refr_now(NULL);
+            sound_stop();
+            const char *error = wb_request_power(state.confirm_power == RESTART);
+            if (!error) return;
+            state.powering_down = false;
+            SET(state.message, "%.44s", error);
+        }
+        state.row = state.confirm_power;
+        state.confirm_power = 0;
+    } else if (key == WB_B) {
+        enter(state.power_settings ? PAGE_SETTINGS : PAGE_HOME);
+        if (state.power_settings) state.row = POWER_ROW;
+    } else if (state.row == SCREEN_SLEEP) {
+        sound_stop();
+        enter(PAGE_SLEEP);
+    } else {
+        state.confirm_power = state.row;
+        state.row = 0;
+    }
+}
+
 void wb_key(enum key key)
 {
-    if (state.done || wb_play_pending() || (unsigned)key >= (unsigned)COUNT(buttons))
+    if (state.done || state.powering_down || wb_play_pending() || (unsigned)key >= (unsigned)COUNT(buttons))
         return;
+    if (wb_sleeping()) { wake_screen(); return; }
     bool changing = !state.quick && (state.page == PAGE_GESTURES || state.page == PAGE_SOUNDS)
                     && (key == WB_LEFT || key == WB_RIGHT || key == WB_A);
     if (!changing && !(state.quick && key == WB_A && state.quick_row <= 4))
@@ -433,6 +521,8 @@ void wb_key(enum key key)
     if (state.quick) {
         quick_key(key);
         if (key == WB_A && state.quick_row <= 4) cue(preferences.move);
+    } else if (state.page == PAGE_POWER) {
+        power_key(key);
     } else if (state.page == PAGE_BATTERY) {
         if (key == WB_B) {
             enter(state.battery_origin);
@@ -529,7 +619,9 @@ void wb_key(enum key key)
             enter(tools[state.tool]);
         }
     } else if (state.page == PAGE_SETTINGS) {
-        if (key == WB_A && state.row == BATTERY_ROW) {
+        if (key == WB_A && state.row == POWER_ROW) {
+            enter(PAGE_POWER);
+        } else if (key == WB_A && state.row == BATTERY_ROW) {
             enter(PAGE_BATTERY);
         } else if (key == WB_A && state.row == CONTROLLER_ROW) {
             enter(PAGE_CONTROLLER);
@@ -565,7 +657,8 @@ void wb_enable_touch(void)
 
 void wb_tap(int x, int y)
 {
-    if (!has_touch || state.done || wb_play_pending()) return;
+    if (!has_touch || state.done || state.powering_down || wb_play_pending()) return;
+    if (wb_sleeping()) { wake_screen(); return; }
     if (state.quick) {
         int key = render_key_at(x, y), row = render_row_at(x, y);
         if (key >= 0) wb_key((enum key)key);
@@ -573,6 +666,12 @@ void wb_tap(int x, int y)
         return;
     }
     if (state.page == PAGE_HOME || state.page == PAGE_UTILITIES) {
+        if (state.page == PAGE_HOME && x >= 262 && x < 502 && y >= 1142 && y < 1222) {
+            cue(preferences.open);
+            enter(PAGE_POWER);
+            refresh();
+            return;
+        }
         if (x >= 770 && x < 1060 && y >= 15 && y < 112) {
             enter(PAGE_BATTERY);
             refresh();
@@ -615,7 +714,12 @@ void wb_tap(int x, int y)
     }
     int row = render_row_at(x, y);
     if (row < 0) return;
-    if (state.page == PAGE_CONTROLLER) {
+    if (state.page == PAGE_POWER) {
+        /* Confirmation never overlaps the row that opened it. */
+        if (state.confirm_power ? (row != 0 && row != CONFIRM_ROW) : row >= POWER_ACTIONS) return;
+        state.row = row;
+        wb_key(WB_A);
+    } else if (state.page == PAGE_CONTROLLER) {
         cue(preferences.open);
         controller_tap(row);
         refresh();
@@ -649,6 +753,7 @@ void wb_tap(int x, int y)
 
 void wb_tick(void)
 {
+    if (wb_sleeping() || state.powering_down) return;
     if (!state.overlay && state.page != PAGE_CONNECTIONS) connections_maintain(lv_tick_get());
     if (state.page == PAGE_CONTROLLER && !state.quick && controller_tick()) state.dirty = true;
     if ((state.page == PAGE_CONNECTIONS && connections_tick()) ||

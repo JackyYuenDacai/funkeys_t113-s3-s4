@@ -4,6 +4,7 @@
 #include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <glob.h>
 #include <linux/i2c.h>
 #include <linux/i2c-dev.h>
 #include <stdio.h>
@@ -68,6 +69,52 @@ int board_battery(void)
     return rc==2 && soc[1]==0 && soc[0]<=100 ? soc[0] : -1;
 }
 
+static bool gamepad(const char *dir, const char *name)
+{
+    /* The Sony driver publishes a dedicated supply. For other HID
+     * devices require a joystick on the same parent, not just Device scope. */
+    if (!strncmp(name, "sony_controller_battery_", strlen("sony_controller_battery_")))
+        return true;
+    glob_t result = {0};
+    char pattern[512];
+    if (snprintf(pattern, sizeof(pattern), "%sdevice/input/input*/js[0-9]*", dir)
+        >= (int)sizeof(pattern)) return false;
+    bool found = glob(pattern, GLOB_NOSORT, NULL, &result) == 0;
+    globfree(&result);
+    return found;
+}
+
+/* A missing scope does not identify an onboard battery. Only the known
+ * AXP supply may omit it. Never promote a peripheral to the system gauge. */
+static int supply_level(const char *name, char base[320], bool controller)
+{
+    char value[32];
+    if (name[0] == '.' || snprintf(base, 320, SUPPLIES "/%s/", name) >= 320 ||
+        !attribute(base, "type", value) || strcmp(value, "Battery") ||
+        number(base, "present", 0, 1) == 0 || gamepad(base, name) != controller)
+        return NA;
+    if (!controller) {
+        bool scoped = attribute(base, "scope", value);
+        if (scoped ? strcmp(value, "System") : strcmp(name, "axp20x-battery")) return NA;
+    }
+    return number(base, "capacity", 0, 100);
+}
+
+int controller_battery(void)
+{
+    DIR *dir = opendir(SUPPLIES);
+    if (!dir) return -1;
+    int lowest = -1;
+    struct dirent *entry;
+    while ((entry = readdir(dir))) {
+        char base[320];
+        int level = supply_level(entry->d_name, base, true);
+        if (level != NA && (lowest < 0 || level < lowest)) lowest = level;
+    }
+    closedir(dir);
+    return lowest;
+}
+
 /* power_supply exposes micro-units. Avoid converting an unavailable value
  * into a plausible negative reading or inferring flow from vendor signs. */
 static int milli(const char *base, const char *field, bool allow_negative)
@@ -82,14 +129,8 @@ static void linux_battery(struct battery_sample *s)
     if (!dir) return;
     struct dirent *entry;
     while ((entry = readdir(dir))) {
-        if (entry->d_name[0] == '.') continue;
         char base[320], value[32];
-        if (snprintf(base, sizeof(base), SUPPLIES "/%s/", entry->d_name) >= (int)sizeof(base)) continue;
-        if (!attribute(base, "type", value) || strcmp(value, "Battery")) continue;
-        /* A wireless controller can also publish a power_supply. */
-        if (attribute(base, "scope", value) && !strcmp(value, "Device")) continue;
-        if (number(base, "present", 0, 1) == 0) continue;
-        int level = number(base, "capacity", 0, 100);
+        int level = supply_level(entry->d_name, base, false);
         if (level == NA) continue;
         s->source = GAUGE_LINUX;
         s->soc = level;

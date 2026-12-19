@@ -118,15 +118,29 @@ static void status(void)
         text(122, 65, 380, "T113Boy", &lv_font_montserrat_48, WHITE, LV_TEXT_ALIGN_LEFT);
     }
 #ifdef WB_PC
-    box(370, 40, 174, 50, 22, TILE);
-    text(370, 65, 174, "PC DEMO", &lv_font_montserrat_24, SKY, LV_TEXT_ALIGN_CENTER);
+    if (model.controller_battery < 0) {
+        box(370, 40, 174, 50, 22, TILE);
+        text(370, 65, 174, "PC DEMO", &lv_font_montserrat_24, SKY, LV_TEXT_ALIGN_CENTER);
+    }
 #endif
     char percent[12];
-    text(565,65,62,model.volume == 0 ? LV_SYMBOL_MUTE : LV_SYMBOL_VOLUME_MAX,
+    if (model.controller_battery >= 0) {
+        /* The gamepad percentage belongs to the peripheral beside it. */
+        unsigned ink = model.controller_battery < 15 ? PEACH : SKY;
+        box(384, 45, 68, 35, 16, ink);
+        stroke(396, 62, 389, 82, 15, ink);
+        stroke(440, 62, 447, 82, 15, ink);
+        cross(392, 53, 18, NAVY);
+        box(426, 61, 8, 8, 4, NAVY);
+        box(435, 53, 8, 8, 4, NAVY);
+        snprintf(percent, sizeof(percent), "%d%%", model.controller_battery);
+        text(465, 65, 107, percent, &lv_font_montserrat_32, ink, LV_TEXT_ALIGN_LEFT);
+    }
+    text(592,65,62,model.volume == 0 ? LV_SYMBOL_MUTE : LV_SYMBOL_VOLUME_MAX,
          &lv_font_montserrat_40, WHITE, LV_TEXT_ALIGN_CENTER);
     if (model.volume >= 0) snprintf(percent,sizeof(percent),"%d%%",model.volume);
     else strcpy(percent,"--");
-    text(632,65,124,percent,&lv_font_montserrat_32,WHITE,LV_TEXT_ALIGN_LEFT);
+    text(657,65,116,percent,&lv_font_montserrat_32,WHITE,LV_TEXT_ALIGN_LEFT);
     if (charge >= 0) snprintf(percent, sizeof(percent), "%d%%", charge);
     else strcpy(percent,"--");
     text(770, 65, 148, percent, &lv_font_montserrat_32, model.low_battery ? PEACH : WHITE, LV_TEXT_ALIGN_RIGHT);
@@ -306,6 +320,11 @@ static void home_screen(void)
     }
     cross(54, 1161, 42, FAINT);
     text(115, 1182, 220, "Move", &lv_font_montserrat_32, WHITE, LV_TEXT_ALIGN_LEFT);
+    if (current == PAGE_HOME) {
+        box(262, 1142, 240, 80, 24, TILE);
+        text(282, 1182, 52, LV_SYMBOL_POWER, &lv_font_montserrat_40, PEACH, LV_TEXT_ALIGN_CENTER);
+        text(350, 1182, 146, "Power", &lv_font_montserrat_32, WHITE, LV_TEXT_ALIGN_LEFT);
+    }
     for (int i = 0; i < 2; i++) {
         int x = 560 + i * 264;
         box(x, 1156, 52, 52, 26, WHITE);
@@ -467,6 +486,10 @@ static void monitor_line(int row, int y, unsigned ink)
 static void paint(lv_event_t *ev)
 {
     ctx = lv_event_get_draw_ctx(ev);
+    if (current == PAGE_SLEEP) {
+        box(0, 0, 1080, 1240, 0, 0);
+        return;
+    }
     if (current == PAGE_COLORS) {
         static const unsigned bars[] = {0xffffff,0xffff00,0x00ffff,0x00ff00,0xff00ff,0xff0000,0x0000ff,0};
         for (int i = 0; i < 8; i++) box(i * 135, 0, 135, 1240, 0, bars[i]);
@@ -521,7 +544,7 @@ void render_init(bool touch)
 void render_view(enum page page, const struct view *v, int battery)
 {
     lv_obj_t *screen = lv_scr_act();
-    if (page != current || v->image != model.image || v->volume != model.volume || charge != battery || model.keyboard != v->keyboard ||
+    if (page != current || v->image != model.image || model.keyboard != v->keyboard ||
         model.low_battery != v->low_battery ||
         model.number_pad != v->number_pad || memcmp(model.keycaps, v->keycaps, sizeof(v->keycaps)) ||
         strcmp(model.indicator, v->indicator) || strcmp(model.title, v->title) ||
@@ -550,6 +573,11 @@ void render_view(enum page page, const struct view *v, int battery)
             lv_area_t area = (page == PAGE_HOME || page == PAGE_UTILITIES) ? tile_area(i) : (lv_area_t){28, y, 1051, y + 79};
             lv_obj_invalidate_area(screen, &area);
         }
+    }
+    if (v->volume != model.volume || charge != battery ||
+        v->controller_battery != model.controller_battery) {
+        lv_area_t bar = {360, 28, 1040, 102};
+        lv_obj_invalidate_area(screen, &bar);
     }
     current = page;
     charge = battery;

@@ -44,6 +44,22 @@ static bool mounted(void)
            strstr(mounts, "/dev/mmcblk0p7 /mnt vfat ");
 }
 
+const char *wb_request_power(bool restart)
+{
+    if (share("is_sharing"))
+        return "Eject USB storage and stop sharing first";
+    if (access("/dev/pmhid-67-soc", F_OK))
+        return "STM32 power control unavailable";
+    int fd = open("/run/rebooting", O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0600);
+    if (fd < 0) return "Power request unavailable";
+    close(fd);
+    sync();
+    if (command((char *[]){restart ? "/sbin/reboot" : "/sbin/poweroff", NULL}))
+        return NULL;
+    unlink("/run/rebooting");
+    return "Linux rejected the power request";
+}
+
 static void storage(const struct request *r, struct connections *out)
 {
     if (r->op == SHARE && mounted() && !share("is_sharing")) {

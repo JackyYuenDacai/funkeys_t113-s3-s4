@@ -36,6 +36,47 @@ int main(void)
     }
     battery_init();
     assert(battery_level() == -1 && !battery_low());
+    assert(controller_battery() == -1);
+    assert(!unlink(SUPPLIES "/bat/scope"));
+    assert(!battery_tick() && battery_level() == -1);
+    put(SUPPLIES "/bat/scope", "Device");
+
+    /* Only an identified controller can supply the gamepad percentage. */
+    #define PAD SUPPLIES "/sony_controller_battery_01"
+    assert(!mkdir(PAD, 0700));
+    put(PAD "/type", "Battery");
+    put(PAD "/capacity", "10");
+    assert(controller_battery() == 10 && !battery_tick() && !battery_warning_due(42));
+    put(PMHID "soc", "100");
+    put(PMHID "power", "-800");
+    assert(battery_tick() && battery_level() == 100 && !battery_warning_due(42));
+    assert(controller_battery() == 10);
+    assert(!mkdir(SUPPLIES "/bat/device", 0700));
+    assert(!mkdir(SUPPLIES "/bat/device/input", 0700));
+    assert(!mkdir(SUPPLIES "/bat/device/input/input6", 0700));
+    put(SUPPLIES "/bat/device/input/input6/js0", "");
+    put(SUPPLIES "/bat/capacity", "3");
+    assert(controller_battery() == 3 && !battery_tick() && !battery_warning_due(42));
+    assert(!unlink(SUPPLIES "/bat/device/input/input6/js0"));
+    assert(!rmdir(SUPPLIES "/bat/device/input/input6"));
+    assert(!rmdir(SUPPLIES "/bat/device/input"));
+    assert(!rmdir(SUPPLIES "/bat/device"));
+    put(SUPPLIES "/bat/capacity", "10");
+    assert(controller_battery() == 10);
+    put(PAD "/capacity", "0");
+    assert(controller_battery() == 0 && !battery_low());
+    put(PAD "/capacity", "101");
+    assert(controller_battery() == -1);
+    put(PAD "/capacity", "10bad");
+    assert(controller_battery() == -1);
+    put(PAD "/capacity", "20");
+    put(PAD "/present", "0");
+    assert(controller_battery() == -1);
+    assert(!unlink(PAD "/present") && !unlink(PAD "/capacity") && !unlink(PAD "/type"));
+    assert(!rmdir(PAD) && controller_battery() == -1);
+    assert(!unlink(PMHID "soc") && !unlink(PMHID "power"));
+    #undef PAD
+
     put(SUPPLIES "/bat/scope", "System");
     assert(battery_tick() && battery_level() == 10 && battery_low());
     struct battery_sample s;

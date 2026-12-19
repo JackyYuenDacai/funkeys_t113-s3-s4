@@ -77,35 +77,10 @@ resize() {
     fi
 }
 
-# Restore saved volume
-echo "Restore saved volume"
-volume set $(volume get) >/dev/null 2>&1
-
-# Restore saved brightness
-echo "Restore saved brightness"
-brightness set $(brightness get) >/dev/null 2>&1
-
-# Start Assembly tests (blocking process)
-assembly_tests >/dev/null 2>&1
-
-# The Games tile and all startup failures continue through Instant Play.
-# Only the automatic console login owns the LCD. Respect the frontend
-# maintenance flags and leave SSH sessions and running games alone.
-# BusyBox tty reports "not a tty" for the automatic /dev/console login.
+# Only the automatic console login starts the UI. Keep the serial shell
+# independent of the LCD session, including Instant Play and Classic.
 case "$(readlink /proc/$$/fd/0 2>/dev/null)" in
     /dev/console|/dev/ttyS0)
-        if [ -x /usr/bin/funkey-workbench ] && [ ! -e /var/lock/frontend.lock ] &&
-           [ ! -e /mnt/disable_frontend ] && [ ! -e /mnt/prevent_launcher ] &&
-           { [ ! -f /mnt/FunKey/workbench/games-first ] || /usr/bin/funkey-workbench --held-start; }; then
-            echo "Starting T113Boy"
-            /usr/bin/funkey-workbench || echo "Workbench unavailable, continuing to Games"
-        fi
+        /usr/bin/setsid -f /usr/local/sbin/t113boy-session </dev/null >/dev/null 2>&1
         ;;
 esac
-
-# Restart saved application/game if any
-instant_play load
-
-# Start frontend
-echo "Start frontend"
-frontend init >/dev/null 2>&1 &

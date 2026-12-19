@@ -18,6 +18,14 @@
 static unsigned pixels, passes, scans, reads, frame;
 static enum page inspected;
 static bool games;
+static int restarts, shutdowns;
+static bool accept_power;
+const char *wb_request_power(bool restart)
+{
+    if (restart) ++restarts;
+    else ++shutdowns;
+    return accept_power ? NULL : "USB storage shared";
+}
 static lv_color_t strip[1080 * 32];
 
 static void flush(lv_disp_drv_t *drv, const lv_area_t *a, lv_color_t *p)
@@ -27,7 +35,10 @@ static void flush(lv_disp_drv_t *drv, const lv_area_t *a, lv_color_t *p)
     assert(count > 0 && count <= 1080 * 32);
     pixels += count;
     passes++;
-    for (int i = 0; i < count; i++) frame = frame * 33u + p[i].full;
+    for (int i = 0; i < count; i++) {
+        if (wb_sleeping()) assert(!p[i].full);
+        frame = frame * 33u + p[i].full;
+    }
     lv_disp_flush_ready(drv);
 }
 
@@ -53,6 +64,8 @@ int wb_serial_read(void *p, size_t n) { (void)p; (void)n; assert(0); return -1; 
 int wb_serial_write(const void *p, size_t n) { (void)p; (void)n; assert(0); return -1; }
 void wb_serial_close(void) { assert(0); }
 const char *wb_serial_error(void) { return "Unavailable"; }
+static int mock_controller = -1;
+int controller_battery(void) { return mock_controller; }
 const char *wb_library_directory(void) { return NULL; }
 int wb_play(const struct wb_emulator *emu, const char *rom, char *err, size_t n)
 {
@@ -126,6 +139,52 @@ static void bluetooth_keypad(void)
     press(WB_B);
 }
 
+static void power_menu(void)
+{
+    wb_init();
+    wb_tap(380, 1182); /* Home footer */
+    wb_tap(200, 303);
+    pixels = 0;
+    lv_refr_now(NULL);
+    assert(wb_sleeping() && pixels == 1080 * 1240);
+    pixels = 0;
+    lv_tick_inc(6000);
+    wb_tick();
+    lv_refr_now(NULL);
+    assert(!pixels);
+    wb_tap(200, 303); /* Wake only, no click-through */
+    assert(!wb_sleeping());
+    press(WB_A);
+    assert(wb_sleeping());
+    press(WB_A);
+    assert(!wb_sleeping());
+    for (int i = 1; i <= 2; ++i) {
+        wb_tap(200, 303+i*86);
+        wb_tap(200, 303+i*86);
+        press(WB_A); /* Cancel by default */
+        assert(!restarts && !shutdowns);
+    }
+    press(WB_B);
+    wb_system_menu();
+    press(WB_UP); press(WB_A); /* System Menu -> Power */
+    press(WB_DOWN); press(WB_A);
+    press(WB_DOWN); press(WB_B); /* Cancel despite selection */
+    assert(!restarts && !shutdowns);
+    press(WB_A); press(WB_DOWN); press(WB_A);
+    assert(restarts == 1 && !shutdowns && !wb_done());
+    press(WB_B);
+    wb_tap(820, 1040); /* Settings */
+    wb_tap(200, 303+9*86);
+    wb_tap(200, 303+2*86);
+    accept_power = true;
+    wb_tap(200, 303+4*86);
+    wb_system_menu();
+    press(WB_A);
+    wb_tap(200, 303+4*86);
+    assert(restarts == 1 && shutdowns == 1 && !wb_done());
+    wb_shutdown();
+}
+
 int main(void)
 {
     lv_disp_drv_t drv;
@@ -146,6 +205,15 @@ int main(void)
     wb_tick();
     lv_refr_now(NULL);
     assert(!pixels);
+    /* A controller battery change only redraws the header. */
+    for (int i = 0; i < 3; ++i) {
+        mock_controller = (int[]){100, 10, -1}[i];
+        lv_tick_inc(5000);
+        wb_tick();
+        lv_refr_now(NULL);
+        assert(pixels && pixels < 1080 * 110);
+        pixels = 0;
+    }
     press(WB_RIGHT);
     assert(pixels > 0 && pixels < 1080 * 1240 / 2);
     press(WB_A); press(WB_A); /* reserved UART */
@@ -238,6 +306,7 @@ int main(void)
     wb_system_menu();
     assert(wb_done() && !wb_return_requested());
     wb_shutdown();
+    power_menu();
     lv_mem_monitor_t mem;
     lv_mem_monitor(&mem);
     printf("Passed. Draw strip %zu bytes, LVGL pool %u bytes, measured peak %u bytes.\n",

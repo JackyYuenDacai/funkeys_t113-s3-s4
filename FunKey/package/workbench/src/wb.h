@@ -10,7 +10,8 @@ enum page {
     PAGE_HOME, PAGE_CAN, PAGE_SERIAL, PAGE_I2C, PAGE_GPIO,
     PAGE_LOGS, PAGE_TOOLS, PAGE_GAMES, PAGE_SETTINGS,
     PAGE_DISPLAY, PAGE_SYSTEM, PAGE_COLORS, PAGE_BUTTONS, PAGE_LOG_VIEW, PAGE_CONNECTIONS, PAGE_UTILITIES, PAGE_UTILITY,
-    PAGE_GESTURES, PAGE_SOUNDS, PAGE_QUICK, PAGE_BATTERY, PAGE_CONTROLLER
+    PAGE_GESTURES, PAGE_SOUNDS, PAGE_QUICK, PAGE_BATTERY, PAGE_CONTROLLER,
+    PAGE_POWER, PAGE_SLEEP
 };
 
 #define WB_ROWS 10
@@ -30,7 +31,7 @@ struct game_card {
 struct view {
     char title[40], subtitle[80], lines[WB_ROWS][WB_COLS], hint[96];
     int selected;
-    int volume;
+    int volume, controller_battery;
     bool low_battery;
     uint64_t highlight[WB_ROWS]; /* One bit per fixed-width ASCII column. */
     const uint16_t *image;
@@ -52,6 +53,9 @@ void wb_game_menu(bool legacy, bool can_return);
 bool wb_native_requested(void);
 bool wb_return_requested(void);
 bool wb_done(void);
+bool wb_sleeping(void);
+/* NULL on acceptance, otherwise a short user-visible error. */
+const char *wb_request_power(bool restart);
 void wb_shutdown(void);
 void wb_reopen(void);
 bool wb_play_pending(void);
@@ -65,6 +69,7 @@ int wb_games_first(bool enabled);
 bool wb_games_enabled(void);
 int wb_volume(void);
 int board_battery(void);
+int controller_battery(void);
 int wb_inspect(enum page page, char lines[][WB_COLS], int cap);
 
 void debug_enter(enum page page);

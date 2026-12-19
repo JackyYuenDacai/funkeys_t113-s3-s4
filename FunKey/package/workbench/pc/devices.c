@@ -12,6 +12,11 @@
 #include <stdio.h>
 #include <string.h>
 
+const char *wb_request_power(bool restart)
+{
+    return restart ? "Demo only - restart" : "Demo only - power off";
+}
+
 static struct wb_can_link links[] = {
     { "can0", 1, 500000, true, true, true },
     { "can1", 2, 0, false, false, true }
@@ -236,6 +241,7 @@ int wb_read_log(const char *name, char lines[][WB_COLS], int cap)
 }
 
 static bool games_first;
+int controller_battery(void) { return -1; }
 int wb_games_first(bool enabled) { games_first = enabled; return 0; }
 bool wb_games_enabled(void) { return games_first; }
 

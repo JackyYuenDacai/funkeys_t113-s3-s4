@@ -17,6 +17,19 @@ Bluetooth and USB gamepads can connect while Startup is running. On
 a DualShock 4, use the D-pad or left stick to move, Cross to select,
 Circle to go back, Options for Start and PS for the System Menu.
 
+Tap **Power** at the bottom of Home, or open **Settings → Power** or
+**System Menu → Power** in Startup. **Screen sleep** paints the OLED black
+and pauses launcher refreshes. Linux and wireless services stay awake.
+Tap the screen or press A to wake it. **Restart** and **Power off** default
+to Cancel. Eject shared storage on the PC and stop sharing before confirming.
+Linux syncs and shuts down through STM32 PMHID. The in-game overlay keeps
+its existing controls so you can save and return to Startup first.
+
+The console login starts `t113boy-session` under `setsid` with standard
+streams redirected to `/dev/null`. Startup and its games leave the serial
+shell available. A session lock prevents duplicate launches. Classic and
+Instant Play wait for Startup to exit.
+
 **Games** opens the ROM library. **Games → Classic launcher** leaves
 Workbench and runs the original frontend. When a saved session is pending,
 **Resume Instant Play** takes its place so the session is preserved.
@@ -28,10 +41,11 @@ boot continues to the existing launcher. Menu or Esc also exits.
 
 ## Handheld controls
 
-The home screen shows the saved system volume and battery percentage.
-The battery gauge reads the T113Boy PMHID device or its unbound STM32 on
-I²C bus 0, with Linux power supplies as a fallback. Missing readings show
-dashes. A connected controller's battery is separate.
+The header shows volume by the speaker and handheld charge by the battery.
+The gamepad icon shows the lowest reported controller charge when available.
+Both refresh every five seconds. Only handheld charge triggers save reminders.
+The gauge reads T113Boy PMHID or its unbound STM32 on I²C bus 0, then
+falls back to an identified system battery. Missing readings show dashes.
 The original `funkey-workbench` path remains available for boot scripts.
 
 Open **Settings** to choose the startup screen or manage connections.

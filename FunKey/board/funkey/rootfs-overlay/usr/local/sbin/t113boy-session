@@ -1,0 +1,29 @@
+#!/bin/sh
+# Run once per console boot, including while a launched game owns the LCD.
+# A second login must not reset the hardware or start another frontend.
+exec 9>/run/t113boy-session.lock
+flock -n 9 || exit 0
+[ ! -e /var/lock/frontend.lock ] && [ ! -e /run/rebooting ] || exit 0
+
+# Restore saved volume
+echo "Restore saved volume"
+volume set $(volume get) >/dev/null 2>&1
+
+# Restore saved brightness
+echo "Restore saved brightness"
+brightness set $(brightness get) >/dev/null 2>&1
+
+# Start Assembly tests (blocking process)
+assembly_tests >/dev/null 2>&1
+
+# Wait for Startup (including any emulator) before handing off to Classic.
+if [ -x /usr/bin/t113boy-startup ] &&
+   [ ! -e /mnt/disable_frontend ] && [ ! -e /mnt/prevent_launcher ] &&
+   { [ ! -f /mnt/FunKey/workbench/games-first ] || /usr/bin/t113boy-startup --held-start; }; then
+    /usr/bin/t113boy-startup
+fi
+
+[ ! -e /run/rebooting ] || exit 0
+instant_play load
+[ ! -e /run/rebooting ] || exit 0
+exec frontend init
