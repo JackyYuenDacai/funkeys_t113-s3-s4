@@ -1,6 +1,6 @@
 # JackyYuenDacai/nds t113-s4. The binary core needs glibc, unlike the
 # system toolchain. Keep its entire runtime private to this application.
-STEWARD_NDS_VERSION = b7bcd596a68b418e89bd82fffeb939606ef7b0e0
+STEWARD_NDS_VERSION = 1f1569869d750dd66a8241f7718a5dcf42d64aee
 STEWARD_NDS_SITE_METHOD = git
 STEWARD_NDS_SITE = https://github.com/JackyYuenDacai/nds.git
 STEWARD_NDS_LICENSE = LGPL-2.1, Proprietary (DraStic)

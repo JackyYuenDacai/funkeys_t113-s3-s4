@@ -325,15 +325,22 @@ Nintendo DS → Choose emulator → DraStic**. Config, saves and states
 live under `/mnt/FunKey/drastic`. A transient working directory under
 `/run` points at those files and the read-only assets.
 
-The Buildroot package pins [JackyYuenDacai/nds at b7bcd596](https://github.com/JackyYuenDacai/nds/commit/b7bcd596a68b418e89bd82fffeb939606ef7b0e0)
+The Buildroot package pins [JackyYuenDacai/nds at 1f156986](https://github.com/JackyYuenDacai/nds/commit/1f1569869d750dd66a8241f7718a5dcf42d64aee)
 from `t113-s4`. Build with Python 3.9+, dpkg-deb and an ARMHF glibc
 cross compiler. Set `STEWARD_NDS_CROSS` to override the default
 `arm-linux-gnueabihf-` prefix. The package runs the T113 scaler tests,
 keeps its loader and libraries under `/usr/games/drastic/hack/lib` and
 links the missing ARMHF interpreter path to this loader on the musl
 image. The kernel launches the unmodified core directly so the heap
-stays clear of its fixed DS memory mappings. The launcher uses software
-scaling to avoid an unsafe framebuffer export on this board. Run
+stays clear of its fixed DS memory mappings.
+
+The NDS port uses the T113 Display Engine to scale native 256 × 192
+screens from alternating RGB565 framebuffer pages. The default stacked
+layout uses a centered 336 × 386 source region and the single-screen
+layout uses 256 × 294. Touch follows the displayed layout. The panel
+stays at 1080 × 1240 and G2D framebuffer export stays disabled. Menus,
+high-resolution rendering and unsupported hardware use software scaling.
+Set `NDS_DE=0` to force software scaling for a comparison. Run
 `/usr/games/drastic/launch.sh --check` to verify the loader and devices
 without taking over the screen. The packaged port also accepts one Linux
 gamepad alongside the keyboard and touchscreen. Cross, Circle, Triangle
