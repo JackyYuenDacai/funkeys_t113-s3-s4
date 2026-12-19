@@ -31,23 +31,53 @@ static uint64_t de_time(void)
     return (uint64_t)t.tv_sec * 1000000 + t.tv_nsec / 1000;
 }
 
+static bool de_page_layout(int fd, struct fb_var_screeninfo *v)
+{
+    struct fb_fix_screeninfo fix;
+    return !ioctl(fd, FBIOGET_VSCREENINFO, v) &&
+        !ioctl(fd, FBIOGET_FSCREENINFO, &fix) &&
+        v->xres == SCREEN_WIDTH && v->yres == SCREEN_HEIGHT &&
+        !v->xoffset && v->xres_virtual == SCREEN_WIDTH &&
+        v->yres_virtual >= 2 * SCREEN_HEIGHT && fix.ypanstep &&
+        !(SCREEN_HEIGHT % fix.ypanstep) && fix.line_length == SCREEN_PITCH &&
+        fix.smem_len >= 2 * T113_PAGE_BYTES && v->bits_per_pixel == 16 &&
+        v->red.offset == 11 && v->green.offset == 5 && !v->blue.offset &&
+        v->red.length == 5 && v->green.length == 6 && v->blue.length == 5;
+}
+
+/* fbcon's software blits always target page zero. Startup can inherit
+ * page one from another game. Preserve its splash before switching pages,
+ * even when the scaler or in-game page flipping has been disabled. */
+static void de_prepare_fbcon(void)
+{
+    const char *device = getenv("SDL_FBDEV");
+    if ((device && strcmp(device, "/dev/fb0")) || access("/dev/disp", F_OK))
+        return;
+    int fd = open("/dev/fb0", O_RDWR | O_CLOEXEC);
+    if (fd < 0) return;
+    struct fb_var_screeninfo v;
+    if (de_page_layout(fd, &v) && v.yoffset == SCREEN_HEIGHT) {
+        uint8_t *map = mmap(NULL, 2 * T113_PAGE_BYTES, PROT_READ | PROT_WRITE,
+                            MAP_SHARED, fd, 0);
+        if (map != MAP_FAILED) {
+            memcpy(map, map + T113_PAGE_BYTES, T113_PAGE_BYTES);
+            munmap(map, 2 * T113_PAGE_BYTES);
+        }
+        v.yoffset = 0;
+        if (ioctl(fd, FBIOPAN_DISPLAY, &v) < 0)
+            PA_WARN("Could not select framebuffer page zero for SDL\n");
+    }
+    close(fd);
+}
+
 static bool de_open(void)
 {
     if (getenv("PICOARCH_NO_DE") || access("/dev/disp", F_OK))
         return false;
     int fd = open("/dev/fb0", O_RDWR | O_CLOEXEC);
     if (fd < 0) return false;
-    struct fb_fix_screeninfo fix;
     struct fb_var_screeninfo v, actual;
-    if (ioctl(fd, FBIOGET_FSCREENINFO, &fix) ||
-        ioctl(fd, FBIOGET_VSCREENINFO, &v) ||
-        v.xres != SCREEN_WIDTH || v.yres != SCREEN_HEIGHT ||
-        v.xoffset || v.yoffset || v.xres_virtual != SCREEN_WIDTH ||
-        v.yres_virtual < 2 * SCREEN_HEIGHT || !fix.ypanstep ||
-        SCREEN_HEIGHT % fix.ypanstep || fix.line_length != SCREEN_PITCH ||
-        fix.smem_len < 2 * T113_PAGE_BYTES || v.bits_per_pixel != 16 ||
-        v.red.offset != 11 || v.green.offset != 5 || v.blue.offset ||
-        v.red.length != 5 || v.green.length != 6 || v.blue.length != 5 ||
+    if (!de_page_layout(fd, &v) || v.yoffset ||
         !t113_read_crop(&v, &actual) || actual.xres != v.xres || actual.yres != v.yres)
         goto fail;
 
