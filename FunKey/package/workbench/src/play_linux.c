@@ -195,6 +195,13 @@ int wb_play(const struct wb_emulator *emu, const char *rom, char *error, size_t 
     if (rc) return failure(error, size, -rc, "Wait for emulator");
     if (home && (WIFEXITED(status) || (WIFSIGNALED(status) && WTERMSIG(status) == SIGTERM)))
         return WB_PLAY_HOME;
+    if (!strcmp(chosen.id, "miyoo64") && WIFEXITED(status) &&
+        (WEXITSTATUS(status) == 43 || WEXITSTATUS(status) == 44)) {
+        if (error && size)
+            snprintf(error, size, "%s", WEXITSTATUS(status) == 43 ?
+                     "Unsupported Miyoo64 game or ROM version" : "Check Miyoo64 files and storage");
+        return -EIO;
+    }
     if (checkpoint && WIFEXITED(status) && WEXITSTATUS(status) == 42)
         return failure(error, size, EINVAL, "Could not load checkpoint");
     if (!WIFEXITED(status) || WEXITSTATUS(status) != 0) {

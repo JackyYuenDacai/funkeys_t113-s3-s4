@@ -579,7 +579,9 @@ void games_view(struct view *v)
                 card(v, 0, GI_SEARCH, *g.query ? "Edit search" : "Search titles", system_info()->dir, "Start");
         }
         if (!g.files.count)
-            card(v, 2, GI_WARN, "No supported ROMs", "Add game files to this system folder.", "");
+            card(v, 2, GI_WARN, "No supported ROMs",
+                 !strcmp(system_info()->id, "n64") ? "Miyoo64 needs matching US ROMs. Unzip first." :
+                 "Add game files to this system folder.", "");
         break;
     case SEARCH:
         SET(v->title, "Find a game");

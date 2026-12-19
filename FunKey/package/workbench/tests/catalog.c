@@ -53,6 +53,12 @@ int main(void)
             for (int k = 0; k < j; ++k) assert(strcmp(list[j].id, list[k].id));
         }
     }
+    int n64 = system_id("n64");
+    assert(!strcmp(wb_systems[n64].dir, "/mnt/N64"));
+    assert(wb_rom_matches(n64, "Title.Z64") && wb_rom_matches(n64, "Title.v64"));
+    assert(!wb_rom_matches(n64, "Title.zip"));
+    assert(wb_emulators(n64, "Title.n64", root, list, WB_EMU_MAX) == 1);
+    assert(!strcmp(list[0].id, "miyoo64") && !list[0].core && !list[0].available);
     int gba = system_id("gba"), ps = system_id("ps1");
     assert(!wb_rom_matches(gba, ".gba"));
     assert(!wb_rom_matches(gba, "cover.gba.png"));

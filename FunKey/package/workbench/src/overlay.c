@@ -15,7 +15,7 @@ static int target(bool *legacy_key, bool *old_picoarch)
         "/usr/games/fceux", "/usr/games/psnes", "/usr/games/pcsx",
         "/usr/games/PicoDrive", "/usr/games/mednafen", "/usr/bin/gmenu2x",
         "/usr/games/retrofe", "/usr/games/sdlretro",
-        "/usr/games/drastic/drastic"
+        "/usr/games/drastic/drastic", "/usr/lib/miyoo64/ld-linux-armhf.so.3"
     };
     FILE *f = fopen("/run/funkey.pid", "r");
     if (!f) return -1;
@@ -35,7 +35,8 @@ static int target(bool *legacy_key, bool *old_picoarch)
     }
     for (size_t i = 0; i < sizeof(apps)/sizeof(*apps); ++i) {
         if (strcmp(exe, apps[i])) continue;
-        *legacy_key = !strstr(exe, "/drastic/") && !strstr(exe, "/sdlretro");
+        *legacy_key = !strstr(exe, "/drastic/") && !strstr(exe, "/sdlretro") &&
+                      !strstr(exe, "/miyoo64/");
         return pid;
     }
     return -1;

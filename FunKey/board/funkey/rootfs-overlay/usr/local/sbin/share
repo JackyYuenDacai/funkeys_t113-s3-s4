@@ -58,7 +58,10 @@ mount_share () {
                 cp "$pack" /mnt/Theme/ || warn "cannot install $pack"
             done
         fi
-        mkdir -p /mnt/Theme /mnt/Gallery /mnt/Music /mnt/Wallpapers || warn "cannot create media folders"
+        mkdir -p /mnt/N64 /mnt/Theme /mnt/Gallery /mnt/Music /mnt/Wallpapers || warn "cannot create media folders"
+        if [ -f /usr/share/miyoo64/README.txt ] && [ ! -e /mnt/N64/README.txt ]; then
+            cp /usr/share/miyoo64/README.txt /mnt/N64/ || warn "cannot copy Miyoo64 guide"
+        fi
         if [ -d /mnt/Themes ] && [ -d /mnt/Theme ]; then
             for file in /mnt/Themes/*.[tT]113[tT][hH][eE][mM][eE]; do
                 [ -f "$file" ] && [ ! -e "/mnt/Theme/${file##*/}" ] || continue

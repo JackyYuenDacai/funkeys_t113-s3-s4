@@ -15,7 +15,7 @@
 
 enum platform {
     GBA, GB, GBC, NDS, NES, SNES, PS1, GENESIS, SMS, GG, LYNX, NGP, PCE,
-    WSWAN, ARCADE, DOS
+    WSWAN, ARCADE, DOS, N64
 };
 const struct wb_system wb_systems[] = {
     [GBA]     = {"gba", "Game Boy Advance", "/mnt/Game Boy Advance"},
@@ -33,7 +33,8 @@ const struct wb_system wb_systems[] = {
     [PCE]     = {"pce", "PC Engine / TurboGrafx", "/mnt/PCE-TurboGrafx"},
     [WSWAN]   = {"ws", "WonderSwan", "/mnt/WonderSwan"},
     [ARCADE]  = {"arcade", "Arcade", "/mnt/Libretro"},
-    [DOS]     = {"dos", "DOS", "/mnt/DosBox"}
+    [DOS]     = {"dos", "DOS", "/mnt/DosBox"},
+    [N64]     = {"n64", "Nintendo 64", "/mnt/N64"}
 };
 #define COUNT(a) ((int)(sizeof(a) / sizeof((a)[0])))
 const int wb_system_count = COUNT(wb_systems);
@@ -65,6 +66,7 @@ static const struct choice choices[] = {
     CORE(GBC, "gambatte", "Gambatte", "gbc gb zip"),
     GNUBOY(GBC, "gbc gb"),
     {NDS, "nds", {"drastic", "DraStic", GAMES "drastic/launch.sh", NULL, {NULL}, false, 0}, NULL},
+    NATIVE(N64, "miyoo64", "Miyoo64", "z64 v64 n64", NULL),
     CORE(NDS, "melonds", "melonDS", "nds"),
     CORE(NDS, "desmume", "DeSmuME", "nds"),
     CORE(NES, "fceumm", "FCEUmm", "nes fds unf unif zip"),
@@ -172,6 +174,10 @@ int wb_emulators(int system, const char *filename, const char *root,
         if (!strcmp(e.id, "drastic"))
             e.available = e.available && installed(root, GAMES "drastic/drastic", true) &&
                           installed(root, GAMES "drastic/hack/lib/ld-linux-armhf.so.3", true);
+        if (!strcmp(e.id, "miyoo64"))
+            e.available = e.available && installed(root, "/usr/lib/miyoo64/ld-linux-armhf.so.3", true) &&
+                          installed(root, "/usr/lib/miyoo64/libSDL-1.2.so.0", false) &&
+                          installed(root, GAMES "drastic/hack/lib/libc.so.6", false);
         out[count++] = e;
     }
     return count;
