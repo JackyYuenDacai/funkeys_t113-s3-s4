@@ -29,22 +29,30 @@ int preference_rows(enum page page)
 #define LINE(i, ...) snprintf(v->lines[i], WB_COLS, __VA_ARGS__)
 void preference_view(struct view *v, enum page page, int row)
 {
-    static const char *const labels[] = {"3-finger swipe up", "3-finger swipe down", "2-finger pinch in", "2-finger pinch out"};
+    static const char *const labels[] = {"3-finger swipe up", "3-finger swipe down", "2-finger pinch in", "2-finger pinch out",
+        "2-finger swipe up", "2-finger swipe down", "2-finger swipe left", "2-finger swipe right", "2-finger tap",
+        "3-finger swipe left", "3-finger swipe right", "3-finger tap", "2-finger hold", "3-finger hold"};
     static const char *const actions[] = {"Off", "System Menu", "Volume up", "Volume down",
-                                         "Brighter", "Dimmer"};
+                                         "Brighter", "Dimmer", "Mute / unmute", "Max brightness", "Min brightness",
+                                         "Screenshot", "To Startup", "Power menu", "Settings"};
     static const char *const tones[] = {"Off", "Tick", "Pop", "Chime"};
     v->selected = row;
     snprintf(v->hint, sizeof(v->hint), "Up/down Move    Left/right Change    B Back");
     if (page == PAGE_GESTURES) {
         snprintf(v->subtitle, sizeof(v->subtitle), "Tap to change what happens in the launcher and games");
-        LINE(0, "System gestures");
-        snprintf(v->cards[0].tag,sizeof v->cards[0].tag,"%s", preferences.enabled ? "On" : "Off");
-        for (int i = 0; i < GESTURES; i++) {
-            LINE(i+1, "%s", labels[i]);
-            snprintf(v->cards[i+1].tag,sizeof v->cards[i+1].tag,"%s",actions[preferences.binding[i]]);
+        v->gesture_page=row/5;
+        int first=v->gesture_page*5;
+        v->selected=row%5;
+        snprintf(v->indicator,sizeof v->indicator,"%d / 3",row/5+1);
+        for (int i=0;i<5;i++) {
+            int g=first+i-1;
+            LINE(i,"%s",g<0 ? "System gestures" : labels[g]);
+            const char *name=g<0 ? (preferences.enabled ? "On" : "Off") : actions[preferences.binding[g]];
+            snprintf(v->cards[i].tag,sizeof v->cards[i].tag,"%s",name);
         }
-        LINE(6, "Swipe or pinch, then lift all fingers.");
-        LINE(7, "System Menu also works in games.");
+        LINE(6, "Previous");
+        LINE(7, "Next");
+        LINE(9, "Lift all fingers to trigger. Hold for 0.65 to 1.8 s.");
     } else {
         snprintf(v->subtitle, sizeof(v->subtitle), "Tap to cycle through sounds and hear a preview");
         LINE(0, "Navigation");

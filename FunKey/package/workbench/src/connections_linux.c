@@ -62,7 +62,9 @@ const char *wb_request_power(bool restart)
 
 static void storage(const struct request *r, struct connections *out)
 {
-    if (r->op == SHARE && mounted() && !share("is_sharing")) {
+    if (r->op == SHARE && connection_ftp_alive()) {
+        MSG("Stop FTP before sharing over USB");
+    } else if (r->op == SHARE && mounted() && !share("is_sharing")) {
         if (!share("is_usb_data_connected")) MSG("USB data cable required");
         else if (!share("start")) {
             if (!mounted() && !share("is_sharing")) share("stop");
@@ -73,6 +75,11 @@ static void storage(const struct request *r, struct connections *out)
     out->mounted = mounted();
     out->shared = share("is_sharing");
     out->cable = share("is_usb_data_connected");
+    if (out->mounted && !out->shared) connection_ftp(r->op, out);
+    else {
+        connection_ftp_stop();
+        if (r->op == FTP_START) MSG("Reclaim SD data first");
+    }
     struct statvfs fs;
     if (out->mounted && statvfs("/mnt", &fs) == 0) {
         double unit = fs.f_frsize / 1073741824.0;
@@ -564,6 +571,7 @@ static gpointer worker(gpointer arg)
     result = (struct connections){.service=r->service};
     if (r->service == WIFI) wifi(r, &result);
     else if (r->service == BLUETOOTH) bluetooth(r, &result);
+    else if (r->service == WIFI_SSH) connection_ssh(r,&result);
     else storage(r, &result);
     OPENSSL_cleanse(r, sizeof(*r));
     g_free(r);
@@ -594,5 +602,6 @@ bool connection_poll(struct connections *out)
     if (!thread || !g_atomic_int_get(&ready)) return false;
     connection_finish();
     *out = result;
+    OPENSSL_cleanse(result.ftp_password, sizeof result.ftp_password);
     return true;
 }

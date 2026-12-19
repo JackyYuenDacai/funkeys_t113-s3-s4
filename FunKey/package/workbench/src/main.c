@@ -480,8 +480,8 @@ static int run(struct pollfd *inputs, int *count)
     }
     while (!interrupted && !wb_done() && !wb_play_pending()) {
         char command;
-        if (menu >= 0 && recv(menu, &command, 1, 0) == 1 && command == 'M')
-            wb_system_menu();
+        if (menu >= 0 && recv(menu, &command, 1, 0) == 1)
+            wb_shortcut(command);
         struct timespec ts;
         if (clock_gettime(CLOCK_MONOTONIC, &ts) < 0) goto fail;
         uint32_t now = (uint32_t)ts.tv_sec * 1000u + (uint32_t)ts.tv_nsec / 1000000u;
@@ -552,7 +552,7 @@ static void release_inputs(struct pollfd *inputs, int count)
 
 /* Guard the in-game menu with a separate parent. If the UI fails, restore
  * the visible page and resume the original game, even on a UI crash. */
-static int game_overlay(struct pollfd *inputs, int count)
+static int game_overlay(struct pollfd *inputs, int count, bool returning)
 {
     bool legacy;
     int game = overlay_target(&legacy);
@@ -579,6 +579,7 @@ static int game_overlay(struct pollfd *inputs, int count)
             if (touch_fd >= 0) wb_enable_touch();
             wb_init();
             wb_game_menu(legacy, overlay_can_return(game));
+            if (returning) wb_shortcut('H');
             alarm(180);
             if (run(inputs, &count) != EXIT_SUCCESS) _exit(EXIT_FAILURE);
             _exit(wb_return_requested() ? 3 : wb_native_requested() ? 2 : 0);
@@ -609,9 +610,10 @@ static int game_overlay(struct pollfd *inputs, int count)
 
 int main(int argc, char **argv)
 {
-    bool overlay = argc == 2 && !strcmp(argv[1], "--game-menu");
+    bool returning = argc == 2 && !strcmp(argv[1], "--return-menu");
+    bool overlay = returning || (argc == 2 && !strcmp(argv[1], "--game-menu"));
     if (argc > 2 || (argc == 2 && !overlay && strcmp(argv[1], "--held-start"))) {
-        fprintf(stderr, "usage: %s [--held-start|--game-menu]\n", argv[0]);
+        fprintf(stderr, "usage: %s [--held-start|--game-menu|--return-menu]\n", argv[0]);
         return EXIT_FAILURE;
     }
     struct sigaction sa = {.sa_handler = stop};
@@ -625,7 +627,7 @@ int main(int argc, char **argv)
     struct pollfd inputs[MAX_INPUTS + 1];
     int count = scan_inputs(inputs, 0);
     if (overlay) {
-        if (count) result = game_overlay(inputs, count);
+        if (count) result = game_overlay(inputs, count, returning);
     } else if (argc == 2) {
         for (int i = 0; i < count; ++i)
             if (held_start(inputs[i].fd)) result = EXIT_SUCCESS;

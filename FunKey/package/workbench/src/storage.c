@@ -89,7 +89,7 @@ int wb_games_first(bool enabled)
 static bool settings_name(const char *name)
 {
     return name && (!strcmp(name, "theme-cache-v1") || !strcmp(name, "wall-cache-v1") ||
-                    !strcmp(name, "motion-v1") || !strcmp(name, "appearance-v1") || !strcmp(name, "serial-presets-v1") || !strcmp(name, "controllers-v1")
+                    !strcmp(name, "idle-sleep-v1") || !strcmp(name, "motion-v1") || !strcmp(name, "appearance-v1") || !strcmp(name, "serial-presets-v1") || !strcmp(name, "controllers-v1")
                     || !strcmp(name, CONTROLS_FILE));
 }
 
@@ -286,7 +286,7 @@ int wb_read_log(const char *name, char lines[][WB_COLS], int cap)
 
 #include "controls.h"
 
-/* One digit per field. Reject incomplete writes, extra bytes and unknown
+/* Accept the original 4 gestures and the extended record. Reject unknown
  * action IDs. The shared SD partition can be edited by the USB host. */
 static bool valid_controls(const struct controls *c)
 {
@@ -312,12 +312,23 @@ int controls_load(struct controls *c)
         return 0;
     }
     struct stat st;
-    char data[10];
+    unsigned char data[GESTURES+7];
     ssize_t n = fstat(fd, &st) || !S_ISREG(st.st_mode) ? -1 : read(fd, data, sizeof(data));
     close(fd);
-    if (n != 9 || data[8] != '\n') return -EINVAL;
-    for (int i = 0; i < 8; ++i) data[i] -= '0';
-    struct controls tmp = {data[0], {data[1],data[2],data[3],data[4]}, data[5],data[6],data[7]};
+    struct controls tmp = {0};
+    if (n == 9 && data[8] == '\n') {
+        for (int i=0; i<8; i++) data[i] -= '0';
+        tmp.enabled=data[0];
+        for (int i=0; i<4; i++) {
+            if (data[i+1] > DIMMER) return -EINVAL;
+            tmp.binding[i]=data[i+1];
+        }
+        tmp.move=data[5]; tmp.open=data[6]; tmp.level=data[7];
+    } else if (n == GESTURES+6 && data[0]=='G' && data[1]==2) {
+        tmp.enabled=data[2];
+        tmp.move=data[3]; tmp.open=data[4]; tmp.level=data[5];
+        for(int i=0;i<GESTURES;i++) tmp.binding[i]=data[6+i];
+    } else return -EINVAL;
     if (!valid_controls(&tmp)) return -EINVAL;
     *c = tmp;
     return 0;
@@ -326,8 +337,7 @@ int controls_load(struct controls *c)
 int controls_save(const struct controls *c)
 {
     if (!valid_controls(c)) return -EINVAL;
-    char data[10];
-    snprintf(data, sizeof(data), "%d%d%d%d%d%d%d%d\n", c->enabled,
-             c->binding[0],c->binding[1],c->binding[2],c->binding[3],c->move,c->open,c->level);
-    return wb_settings_write(CONTROLS_FILE, data, 9);
+    uint8_t data[GESTURES+6]={'G',2,c->enabled,c->move,c->open,c->level};
+    for(int i=0;i<GESTURES;i++) data[6+i]=c->binding[i];
+    return wb_settings_write(CONTROLS_FILE,data,sizeof data);
 }

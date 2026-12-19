@@ -44,6 +44,13 @@ to Cancel. Eject shared storage on the PC and stop sharing before confirming.
 Linux syncs and shuts down through STM32 PMHID. The in-game overlay keeps
 its existing controls so you can save and return to Startup first.
 
+In **Settings → Power**, tap **Idle auto sleep** or select it and press A.
+Each press cycles through Off (default), 30 seconds, 1, 2, 5, 10 and
+30 minutes. The timer blanks the screen while Startup is idle. A tap or
+button press wakes the previous page without activating a control.
+Games, browser sessions, music playback, connection screens and busy
+file tools are exempt. This uses screen sleep and leaves Linux running.
+
 The console login starts `t113boy-session` under `setsid` with standard
 streams redirected to `/dev/null`. Startup and its games leave the serial
 shell available. A session lock prevents duplicate launches. Classic and
@@ -82,6 +89,8 @@ The original `funkey-workbench` path remains available for boot scripts.
 
 Open **Settings** to choose the startup screen or manage connections.
 
+![PC simulator showing Utilities, Settings, Gestures, Power and file sharing](examples/controls.jpg)
+
 - **Wi-Fi** shows the connection and IP address. Scan, select a network,
   and choose Join or Enter password. The keyboard cycles through lowercase,
   uppercase and symbols using the bottom-left key. Password entry is masked.
@@ -115,15 +124,32 @@ Open **Settings** to choose the startup screen or manage connections.
     `/etc/bluetooth/t113boy-reconnect.conf`.
   - **Peripheral battery** refreshes readings from BlueZ Battery1. A dash
     means the connected device has no available reading. Zero is shown as 0%.
-- **USB mass storage** shares the SD data partition through the FunKey
-  OTG gadget. Connect a data cable, select Share SD data, and finish all
-  transfers on the computer. Eject the disk there before selecting Reclaim
-  storage. Leave this screen after the local SD capacity reappears.
-- **System gestures** assigns three-finger swipes up and down and
-  two-finger pinches in and out. Tap a row or use Left and Right to cycle
-  through Off, System Menu, volume up/down and brighter/dimmer. By default
-  either swipe toggles the menu, pinch in lowers volume and pinch out
-  raises it. Lift all fingers within 1.8 seconds to finish a gesture.
+- **USB & FTP** shares the SD data partition, one method at a time.
+  - For USB, connect a data cable and select **Share SD over USB**.
+    Finish transfers and eject the disk on the PC before choosing
+    **Reclaim storage**. Wait for local SD capacity to reappear.
+  - For Wi-Fi, select **Start FTP over Wi-Fi**. Keep the page open and
+    connect from the same subnet with a passive FTP client on port 2121.
+    Use the displayed address, user `t113boy` and temporary password.
+    Anyone with those details can read, replace and delete SD data.
+    FTP sends files and passwords in clear text. Use trusted Wi-Fi only.
+    Finish transfers and select **Stop FTP**. Idle clients disconnect
+    after three minutes and the server stops after ten minutes without clients.
+- **SSH remote** starts a key-only Wi-Fi listener on port 2222. It starts
+  off after each boot. **Stop Wi-Fi SSH** blocks new logins and leaves
+  existing shells open. USB SSH operates separately. See [SSH setup](#ssh-setup).
+- **Gestures** covers two- and three-finger swipes in four directions,
+  taps and holds, plus two-finger pinches. Use **Next** and **Previous**
+  to browse the three pages. Tap a row or use Left and Right to change it.
+  Lift all fingers within 1.8 seconds. Hold still for at least 0.65 seconds
+  for a hold. Existing assignments carry over and new gestures start off.
+  By default, three-finger swipes up and down toggle the System Menu.
+  Pinching in lowers volume and pinching out raises it.
+  - Choose Off, System Menu, Volume up/down, Brighter, Dimmer,
+    Mute / unmute, Max or Min brightness, Screenshot, To Startup,
+    Power menu or Settings. Screenshots go to `/mnt/Gallery/` as PNG files.
+  - In supported games **To Startup** opens the exit confirmation.
+    Power and Settings open the System Menu during play.
 - **Sound effects** offers Off, Tick, Pop and Chime separately for
   navigation and opening. Tap a preview to replay it. Effects start at
   60% and follow master volume. Setting the effects level to zero mutes
@@ -144,6 +170,21 @@ Open **Settings** to choose the startup screen or manage connections.
   Up to 12 profiles are stored in `/mnt/FunKey/workbench/controllers-v1`.
   Identical pads without distinct device IDs may share a profile. Mappings
   apply to Startup and its overlay. Emulators retain their own controls.
+
+### SSH setup
+
+Each handheld needs its own host key and an authorized public key.
+For a fresh image, use a trusted serial console with the root filesystem
+writable. Create `/root/.ssh` with mode 700. If the host key is missing,
+run `dropbearkey -t ed25519 -f /root/.ssh/t113boy_host_ed25519`.
+Append the PC's public key to `/root/.ssh/authorized_keys` and set both
+files to mode 600. Restore the read-only mount after provisioning.
+Keep private keys out of the SD share and the repository.
+
+Open **Settings → SSH remote → Start Wi-Fi SSH**. If the PC uses
+`~/.ssh/t113boy`, run `ssh -i ~/.ssh/t113boy -p 2222 root@ADDRESS`
+with the address on screen. Compare the first host fingerprint with
+`dropbearkey -y -f /root/.ssh/t113boy_host_ed25519` on the console.
 
 ### Low battery during play
 
@@ -206,21 +247,20 @@ SD data partition is shared over USB. The PC simulator keeps settings
 in memory and does not access audio or input hardware.
 
 Open **Utilities** for the following tools. The shared drive contains
-`Music/`, `Gallery/`, `Theme/` and `Wallpapers/`. Copy files over USB storage,
-eject on the host and reclaim the drive before opening these tools.
+`Music/`, `Gallery/`, `Theme/` and `Wallpapers/`. After copying files,
+stop FTP or eject and reclaim USB storage before opening these tools.
 Music and Gallery search their own folders, including subdirectories,
 up to 16 levels and 4096 entries. Reopen either tool to refresh it.
 
 | Tool | Use |
 | --- | --- |
-| [Web browser](#web-browser) | Open websites and search the web with NetSurf. |
+| [Web browser](#web-browser) | Select the full-width tile at the top to browse and search with NetSurf. |
 | Save manager | Create verified snapshots, browse saved files and restore a selected file with an Undo copy. |
 | Files | Browse SD folders and check file sizes without modifying files. |
 | ROM scan | Count matching files across the 16 systems. A multi-track game can contribute several files. |
-| Storage | Check free space and open the USB sharing controls. |
+| Storage | Check free space and open the USB and FTP sharing controls. |
 | Gallery | Open JPEG and PNG files in Gallery/ with the entire image fitted to the screen. |
 | Play timer | View the last game duration and total game time in this launcher session. |
-| Boot mode | Open Settings to choose the startup screen. |
 | Music | Play MP3 and WAV files in Music/ in filename order. Use up/down to browse and A to play or pause. Left/right skips tracks. B stops playback and returns to Utilities. |
 
 Tap a track to play it. The center button pauses or resumes the playing track

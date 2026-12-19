@@ -392,8 +392,9 @@ static lv_area_t tile_area(int i)
 {
     int x=28+i%2*522;
     if(current==PAGE_UTILITIES) {
-        if(i==WEB_BROWSER) return rect(28,212,1024,110);
-        return rect(x,338+i/2*194,502,176);
+        if(i==WEB_BROWSER) return rect(28,218,1024,208);
+        if(i==MUSIC) return rect(28,958,1024,146);
+        return rect(x,442+i/2*172,502,156);
     }
     if(i==HOME_RECENT) return rect(28,930,1024,174);
     return rect(x,292+i/2*319,502,299);
@@ -406,9 +407,10 @@ static int shortcuts(void)
 
 static lv_area_t action_area(int i)
 {
+    if(current==PAGE_GESTURES && i>=5) return rect(28+(i-5)*522,929,502,90);
     if(current==PAGE_GESTURES || current==PAGE_SOUNDS) return rect(28,262+i*132,1024,116);
     if (current==PAGE_SETTINGS || current==PAGE_TOOLS) {
-        if(i==10) return rect(28,972,1024,126);
+        if(i>=10) return rect(28+(i-10)*522,972,502,126);
         int h=current==PAGE_SETTINGS ? 142 : 170;
         return rect(28+i/5*522,262+i%5*h,502,h-16);
     }
@@ -424,6 +426,8 @@ static lv_area_t action_area(int i)
         int yes=current==PAGE_POWER ? CONFIRM_ROW : 1;
         if (model.selected>=0 && (i==0 || i==yes))
             return rect(i ? 550 : 28,current==PAGE_POWER ? 820 : 510,502,218);
+    } else if(current==PAGE_POWER && i==AUTO_SLEEP) {
+        return rect(28,948,1024,142);
     } else if(current==PAGE_POWER && i<3) {
         return rect(28+i*348,324,328,392);
     } else if(current==PAGE_QUICK) {
@@ -459,8 +463,8 @@ int render_tile_at(int x, int y)
 int render_row_at(int x,int y)
 {
     int n=current==PAGE_POWER ? CONFIRM_ROW+1 : current==PAGE_QUICK ? 8 :
-          current==PAGE_SETTINGS ? 11 : current==PAGE_TOOLS ? 10 : current==PAGE_APPEARANCE ? MOTION_ROW+1 :
-          current==PAGE_GESTURES || current==PAGE_SOUNDS ? 5 : 0;
+          current==PAGE_SETTINGS ? 12 : current==PAGE_TOOLS ? 10 : current==PAGE_APPEARANCE ? MOTION_ROW+1 :
+          current==PAGE_GESTURES ? 7 : current==PAGE_SOUNDS ? 5 : 0;
     if(n) {
         for(int i=0;i<n;i++) if(inside(action_area(i),x,y)) return i;
         return -1;
@@ -540,7 +544,7 @@ static void badge(enum icon id,int x,int y,int size,unsigned color,bool active)
 static void home_screen(void)
 {
     static const enum icon home[HOME_COUNT]={PAD,GRID,TOOLBOX,SLIDERS,TIME};
-    static const enum icon utilities[UTILITY_COUNT]={SAVE,FOLDER,FIND,CARD,PHOTO,TIME,SHUTDOWN,NOTE,RADIO};
+    static const enum icon utilities[UTILITY_COUNT]={SAVE,FOLDER,FIND,CARD,PHOTO,TIME,NOTE,RADIO};
     for(int i=0;i<tile_count(current);i++) {
         lv_area_t a=tile_area(i);
         int x=a.x1,y=a.y1,h=lv_area_get_height(&a);
@@ -563,9 +567,23 @@ static void home_screen(void)
             }
             icon(home[i],cx,cy,180,active ? NAVY : color,base);
             text(x+12,y+240,478,model.lines[i],&lv_font_montserrat_48,fg,LV_TEXT_ALIGN_CENTER);
-        } else if(i==WEB_BROWSER) {
-            badge(utilities[i],x+86,y+h/2,90,color,active);
-            text(x+161,y+h/2,740,model.lines[i],&lv_font_montserrat_40,fg,LV_TEXT_ALIGN_LEFT);
+        } else if(i==WEB_BROWSER || i==MUSIC) {
+            bool web=i==WEB_BROWSER;
+            if(web) {
+                int cx=x+108,cy=y+h/2;
+                unsigned c=active ? NAVY : color;
+                arc(cx,cy,61,0,360,8,c);
+                arc(cx-64,cy,89,322,38,7,c);
+                arc(cx+64,cy,89,142,218,7,c);
+                for(int k=-1;k<=1;k++) {
+                    int half=k ? 48 : 54;
+                    stroke(cx-half,cy+26*k,cx+half,cy+26*k,7,c);
+                }
+            } else badge(utilities[i],x+108,y+h/2,116,color,active);
+            text(x+216,y+h/2-(web ? 23 : 0),660,model.lines[i],
+                 web ? &lv_font_montserrat_48 : &lv_font_montserrat_40,fg,LV_TEXT_ALIGN_LEFT);
+            if(web) text(x+216,y+h/2+37,660,"Search and browse the web",
+                         &lv_font_montserrat_32,active ? NAVY : FAINT,LV_TEXT_ALIGN_LEFT);
             text(x+904,y+h/2,84,LV_SYMBOL_RIGHT,&lv_font_montserrat_40,active ? NAVY : color,LV_TEXT_ALIGN_CENTER);
         } else {
             badge(utilities[i],x+86,y+h/2,110,color,active);
@@ -588,10 +606,10 @@ static void home_screen(void)
 
 static void settings_screen(void)
 {
-    static const enum icon settings[]={HOME,GRID,RADIO,BT,USB,HAND,SOUND,CELL,PAD,SHUTDOWN,COLORS};
+    static const enum icon settings[]={HOME,GRID,RADIO,BT,USB,HAND,SOUND,CELL,PAD,SHUTDOWN,COLORS,CONSOLE};
     static const enum icon tools[]={SCOPE,CONSOLE,CHIP,PINS,DOCUMENT,SCREEN,INFO,COLORS,PAD,SLIDERS};
     bool prefs=current==PAGE_SETTINGS;
-    for(int i=0;i<(prefs ? 11 : 10);i++) {
+    for(int i=0;i<(prefs ? 12 : 10);i++) {
         lv_area_t a=action_area(i);
         int h=lv_area_get_height(&a),x=a.x1,cy=a.y1+h/2;
         if(!visible(a.y1,h)) continue;
@@ -599,19 +617,18 @@ static void settings_screen(void)
         unsigned color=prefs && i==9 ? colors->red : tint(i);
         panel(a,color,active);
         badge(prefs ? settings[i] : tools[i],x+77,cy,96,color,active);
-        text(x+145,cy,boot ? 265 : 335,i==10 ? "Appearance" : model.lines[i],
+        text(x+145,cy,boot ? 265 : 335,i==10 ? "Appearance" : i==11 ? "SSH remote" : model.lines[i],
              &lv_font_montserrat_40,active ? NAVY : WHITE,LV_TEXT_ALIGN_LEFT);
         if(boot) icon(OK,x+450,cy,50,active ? NAVY : MINT,active ? color : TILE);
-        if(i==10) {
-            text(501,cy,420,"Theme & wallpaper",&lv_font_montserrat_28,active ? NAVY : FAINT,LV_TEXT_ALIGN_RIGHT);
-            icon(PHOTO,975,cy,64,active ? NAVY : SKY,active ? color : TILE);
-        }
     }
 }
 
 static void preference_screen(void)
 {
-    const enum icon gestures[]={HAND,UP,DOWN,IN,OUT};
+    const enum icon gestures[][5]={{HAND,UP,DOWN,IN,OUT},{UP,DOWN,BACK,BACK,HAND},{BACK,BACK,HAND,TIME,TIME}};
+    int group=model.gesture_page;
+    if(current==PAGE_GESTURES)
+        text(714,169,316,model.indicator,&lv_font_montserrat_28,MINT,LV_TEXT_ALIGN_RIGHT);
     const enum icon sounds[]={MENU,FOLDER,SOUND,PLAY,PLAY};
     for(int i=0;i<5;i++) {
         lv_area_t a=action_area(i);
@@ -620,12 +637,22 @@ static void preference_screen(void)
         bool active=model.selected==i;
         unsigned c=tint(i);
         panel(a,c,active);
-        badge(current==PAGE_SOUNDS ? sounds[i] : gestures[i],110,y,90,c,active);
+        if(current==PAGE_GESTURES && ((group==1 && i==3) || (group==2 && i==1)))
+            text(65,y,90,LV_SYMBOL_RIGHT,&lv_font_montserrat_40,active ? NAVY : c,LV_TEXT_ALIGN_CENTER);
+        else badge(current==PAGE_SOUNDS ? sounds[i] : gestures[group][i],110,y,90,c,active);
         text(177,y,554,model.lines[i],&lv_font_montserrat_40,active ? NAVY : WHITE,LV_TEXT_ALIGN_LEFT);
         text(746,y,265,model.cards[i].tag,&lv_font_montserrat_32,active ? NAVY : c,LV_TEXT_ALIGN_RIGHT);
     }
-    text(45,960,990,model.lines[6],&lv_font_montserrat_28,FAINT,LV_TEXT_ALIGN_CENTER);
-    text(45,1004,990,model.lines[7],&lv_font_montserrat_28,FAINT,LV_TEXT_ALIGN_CENTER);
+    if(current==PAGE_GESTURES) {
+        for(int i=0;i<2;i++) {
+            lv_area_t a=action_area(5+i);
+            panel(a,MINT,false);
+            text(a.x1,974,502,model.lines[6+i],&lv_font_montserrat_32,WHITE,LV_TEXT_ALIGN_CENTER);
+        }
+    } else {
+        text(45,960,990,model.lines[6],&lv_font_montserrat_28,FAINT,LV_TEXT_ALIGN_CENTER);
+        text(45,1004,990,model.lines[7],&lv_font_montserrat_28,FAINT,LV_TEXT_ALIGN_CENTER);
+    }
     text(45,1060,990,model.lines[9],&lv_font_montserrat_32,MINT,LV_TEXT_ALIGN_CENTER);
 }
 
@@ -776,9 +803,16 @@ static void power_screen(void)
         icon(ids[i],a.x1+164,508,198,active ? NAVY : c,active ? c : TILE);
         if(active) box(a.x1+123,656,82,10,5,NAVY);
     }
-    text(30,827,1020,model.lines[model.selected],&lv_font_montserrat_48,WHITE,LV_TEXT_ALIGN_CENTER);
-    text(30,910,1020,help[model.selected],&lv_font_montserrat_32,FAINT,LV_TEXT_ALIGN_CENTER);
-    text(30,1014,1020,model.lines[5],&lv_font_montserrat_32,colors->red,LV_TEXT_ALIGN_CENTER);
+    bool timer=model.selected==AUTO_SLEEP;
+    text(30,788,1020,timer ? "Idle auto sleep" : model.lines[model.selected],
+         &lv_font_montserrat_48,WHITE,LV_TEXT_ALIGN_CENTER);
+    const char *note=timer ? "Tap or press A to change the screen timeout." : help[model.selected];
+    text(30,870,1020,*model.lines[5] ? model.lines[5] : note,
+         &lv_font_montserrat_32,*model.lines[5] ? colors->red : FAINT,LV_TEXT_ALIGN_CENTER);
+    panel(action_area(AUTO_SLEEP),MINT,timer);
+    badge(TIME,112,1019,90,MINT,timer);
+    text(188,1019,570,"Idle auto sleep",&lv_font_montserrat_40,timer ? NAVY : WHITE,LV_TEXT_ALIGN_LEFT);
+    text(760,1019,236,model.lines[AUTO_SLEEP],&lv_font_montserrat_40,timer ? NAVY : MINT,LV_TEXT_ALIGN_RIGHT);
 }
 
 static void quick_screen(void)

@@ -190,20 +190,25 @@ int picture_level(void)
 
 int adjust_control(enum action action)
 {
-    if (action == BRIGHTER || action == DIMMER) {
+    if (action == BRIGHTER || action == DIMMER || action == FULL_LIGHT || action == LOW_LIGHT) {
         int old = picture_level();
         if (old < 20 || old > 80) return -1;
-        int value = old + (action == BRIGHTER ? 5 : -5);
+        int value = action == FULL_LIGHT ? 80 : action == LOW_LIGHT ? 20 : old + (action == BRIGHTER ? 5 : -5);
         if (value < 20 || value > 80) return old;
         FILE *f = fopen(PICTURE, "w");
         if (!f) return -1;
         int n = fprintf(f, "%d\n", value);
         return fclose(f) || n < 0 ? -1 : picture_level();
     }
-    if (action != LOUDER && action != QUIETER) return -1;
+    if (action != LOUDER && action != QUIETER && action != MUTE_TOGGLE) return -1;
     int old = wb_volume();
     if (old < 0) return -1;
     int value = old + (action == LOUDER ? 15 : -15);
+    if (action == MUTE_TOGGLE) {
+        static int previous=30;
+        if (old) previous=old;
+        value=old ? 0 : previous;
+    }
     value = value < 0 ? 0 : value > 100 ? 100 : value;
     if (value == old) return old;
     char arg[8];

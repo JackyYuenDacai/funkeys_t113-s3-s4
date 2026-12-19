@@ -25,7 +25,7 @@ enum game_icon {
     GI_CHECK, GI_REFRESH, GI_SEARCH, GI_LAYER, GI_WARN, GI_BACK,
     GI_WIFI, GI_BLUETOOTH, GI_BATTERY, GI_USB, GI_POWER
 };
-enum power_choice { SCREEN_SLEEP, RESTART, POWER_OFF, POWER_ACTIONS, CONFIRM_ROW };
+enum power_choice { SCREEN_SLEEP, RESTART, POWER_OFF, POWER_ACTIONS, AUTO_SLEEP = POWER_ACTIONS, CONFIRM_ROW };
 enum dialog { DIALOG_NONE, DIALOG_RESTART, DIALOG_OFF, DIALOG_EXIT };
 struct game_card {
     enum game_icon icon;
@@ -36,7 +36,7 @@ struct view {
     char title[40], subtitle[80], lines[WB_ROWS][WB_COLS], hint[96];
     int selected;
     int volume, controller_battery;
-    int brightness, boot_choice;
+    int brightness, boot_choice, gesture_page;
     enum dialog dialog;
     bool in_game, legacy_menu, loading;
     bool music, playing;
@@ -58,6 +58,7 @@ void wb_key(enum key key);
 void wb_tick(void);
 void wb_home(void);
 void wb_system_menu(void);
+void wb_shortcut(char command);
 void wb_game_menu(bool legacy, bool can_return);
 bool wb_native_requested(void);
 bool wb_return_requested(void);

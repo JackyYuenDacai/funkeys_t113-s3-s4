@@ -16,7 +16,7 @@ static const struct {
     {"Pairing request", PAIR_AUTHORIZE, ""}
 };
 
-static struct connections demo[3];
+static struct connections demo[4];
 static struct connections *current;
 static bool off[2];
 static struct pair_prompt prompt;
@@ -78,15 +78,29 @@ void connections_maintain(uint32_t now)
     }
 }
 
+bool connection_ftp_alive(void) { return !!*demo[USB_STORAGE].ftp_host; }
+void connection_ftp_stop(void)
+{
+    demo[USB_STORAGE].ftp_host[0] = 0;
+    demo[USB_STORAGE].ftp_password[0] = 0;
+}
+
 void connection_start(const struct request *r)
 {
     current = &demo[r->service];
     current->service = r->service;
     current->message[0] = 0;
-    if (r->service == USB_STORAGE) {
+    if (r->service == WIFI_SSH) {
+        if (r->op == POWER) current->powered = r->enable;
+    } else if (r->service == USB_STORAGE) {
         if (r->op == SHARE || r->op == RECLAIM) current->shared = r->op == SHARE;
         current->mounted = !current->shared;
         current->cable = true;
+        if (r->op == FTP_START && current->mounted) {
+            strcpy(current->ftp_host, "192.0.2.1");
+            strcpy(current->ftp_password, "SIMULATOR");
+        }
+        if (r->op == FTP_STOP) connection_ftp_stop();
     } else {
         if (r->op == POWER) off[r->service] = !r->enable;
         current->powered = !off[r->service];

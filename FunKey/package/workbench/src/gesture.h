@@ -7,7 +7,8 @@ struct trace {
     uint32_t start;
     int peak;
     struct point origin[3];
-    bool cancelled, lifting;
+    bool cancelled, lifting, moved;
+    uint32_t together, released;
     enum gesture result;
 };
 /* Feed one frame at a time, in slot order, coordinates normalized to 0..1000. */

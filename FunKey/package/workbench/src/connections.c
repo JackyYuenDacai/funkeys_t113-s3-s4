@@ -11,7 +11,7 @@ static char return_address[18];
 static bool busy, pairing, reclaiming;
 static struct pair_prompt prompt;
 static char password[64];
-static const char *const names[] = {"Wi-Fi", "Bluetooth", "USB storage"};
+static const char *const names[] = {"Wi-Fi", "Bluetooth", "USB & FTP", "SSH remote"};
 static const char *const chars[] = {
     "abcdefghijklmnopqrstuvwxyz0123456789",
     "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789",
@@ -26,7 +26,7 @@ static void erase(void)
 
 static void run(enum operation op)
 {
-    reclaiming = op == RECLAIM;
+    reclaiming = op == RECLAIM || op == FTP_STOP;
     struct request r = {.service=data.service, .op=op, .enable=!data.powered};
     if (screen != LIST) r.target = data.peers[peer];
     return_address[0] = 0;
@@ -48,7 +48,8 @@ static void run(enum operation op)
     const char *messages[] = {"Checking status...", "Changing power...", "Scanning...",
         data.service == WIFI ? "Joining network..." : "Connecting device...",
         "Disconnecting...", "Forgetting...", "Sharing SD data...", "Remounting SD data...",
-        "Updating device trust...", "Updating auto reconnect..."};
+        "Updating device trust...", "Updating auto reconnect...",
+        "Starting FTP...", "Stopping FTP..."};
     SET(data.message, "%s", messages[op]);
 }
 
@@ -64,6 +65,10 @@ void connections_leave(void)
     erase();
     if (pairing) connection_reply(0, NULL);
     if (busy) connection_finish();
+    if (data.service == USB_STORAGE) {
+        connection_ftp_stop();
+        memset(&data, 0, sizeof data);
+    }
     prompt = (struct pair_prompt){0};
     busy = pairing = false;
 }
@@ -75,7 +80,13 @@ bool storage_reclaimed(void)
 
 bool connections_tick(void)
 {
-    if (!busy) return false;
+    if (!busy) {
+        if (data.service == USB_STORAGE && *data.ftp_host && !connection_ftp_alive()) {
+            run(FTP_STOP);
+            return true;
+        }
+        return false;
+    }
     if (connection_poll(&data)) {
         busy = pairing = false;
         prompt = (struct pair_prompt){0};
@@ -111,7 +122,8 @@ static int rows(void)
     if (screen == PASSWORD) return 40;
     if (screen == CONFIRM || screen == TRUST_PROMPT) return 2;
     if (screen == DETAILS) return !data.peers[peer].saved ? 1 : data.service == BLUETOOTH ? 5 : 2;
-    if (data.service == USB_STORAGE) return 2;
+    if (data.service == WIFI_SSH) return 2;
+    if (data.service == USB_STORAGE) return data.shared || !data.mounted ? 2 : 3;
     return data.powered ? 3 + data.count : 2;
 }
 
@@ -171,7 +183,11 @@ static void activate(void)
     }
     if (screen == LIST) {
         if (data.service == USB_STORAGE) {
-            run(selected ? STATUS : data.mounted && !data.shared ? SHARE : RECLAIM);
+            if (*data.ftp_host) {
+                if (selected == 0) run(FTP_STOP);
+                else run(STATUS);
+            } else if (data.shared || !data.mounted) run(selected ? STATUS : RECLAIM);
+            else run(selected == 0 ? SHARE : selected == 1 ? FTP_START : STATUS);
             return;
         }
         if (selected == 0) { run(POWER); return; }
@@ -210,6 +226,11 @@ bool connections_key(enum key key)
     if (key == WB_B) {
         erase();
         if (screen == LIST) {
+            if (*data.ftp_host) {
+                SET(data.message, "Finish transfers and select Stop FTP");
+                selected = 0;
+                return false;
+            }
             if (data.service != USB_STORAGE || (data.mounted && !data.shared)) return true;
             SET(data.message, "Eject on the PC, then reclaim storage");
         } else {
@@ -349,12 +370,33 @@ void connections_view(struct view *v)
             else SET(v->cards[3].tag, "--");
             card(v, 4, GI_WARN, "Forget", "Remove the bond, trust and auto reconnect");
         } else if (p->saved) card(v, 1, GI_WARN, "Forget", "Remove saved connection");
+    } else if (data.service == WIFI_SSH) {
+        card(v, 0, GI_POWER, data.powered ? "Stop Wi-Fi SSH" : "Start Wi-Fi SSH",
+             data.powered ? "Stops new logins. Existing shells stay open." : "Root access using your authorized key");
+        SET(v->cards[0].tag,"%s",data.powered ? "On" : "Off");
+        card(v, 1, GI_REFRESH, "Refresh", "Check the Wi-Fi listener on port 2222");
+        if (!*data.message) SET(v->hint,"USB SSH is separate. Wi-Fi SSH starts off after reboot.");
     } else if (data.service == USB_STORAGE) {
-        if (data.shared || !data.mounted)
+        if (*data.ftp_host) {
+            SET(v->subtitle, "FTP over Wi-Fi     /     Keep this screen open");
+            card(v, 0, GI_POWER, "Stop FTP", "Finish all transfers before stopping");
+            SET(v->cards[0].tag, "Online");
+            char url[48], login[48];
+            SET(url, "ftp://%s:2121", data.ftp_host);
+            SET(login, "Password   %s", data.ftp_password);
+            card(v, 1, GI_WIFI, url, "Passive FTP     /     User   t113boy");
+            card(v, 2, GI_LAYER, login, "Temporary password for this session only");
+            if (!*data.message) SET(v->hint, "FTP is unencrypted. Use trusted Wi-Fi only.");
+        } else if (data.shared || !data.mounted) {
             card(v, 0, GI_USB, "Reclaim storage", "Eject the disk on the PC first");
-        else card(v, 0, GI_USB, "Share SD data", data.cable ?
-            "Games and saves will be available to the PC" : "Connect a USB data cable first");
-        card(v, 1, GI_REFRESH, "Refresh", "Check USB and SD card status");
+            card(v, 1, GI_REFRESH, "Refresh", "Reclaim SD data to enable FTP");
+        } else {
+            card(v, 0, GI_USB, "Share SD over USB", data.cable ?
+                 "Give the PC control of the SD data" : "Connect a USB data cable first");
+            card(v, 1, GI_WIFI, "Start FTP over Wi-Fi", "Read and write SD data on trusted Wi-Fi only");
+            card(v, 2, GI_REFRESH, "Refresh", "Check USB and SD card status");
+            if (!*data.message) SET(v->hint, "FTP sends passwords and files without encryption.");
+        }
     } else {
         int start = selected / GAME_ROWS * GAME_ROWS;
         if (rows() > GAME_ROWS) {

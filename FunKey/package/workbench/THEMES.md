@@ -29,9 +29,9 @@ replacing it with the linked pack and choosing **Reload**.
 ## Load a theme
 
 1. Start the handheld with its SD data mounted. Startup uses Theme/ for packages and Wallpapers/ for loose pictures.
-2. Use **Settings → USB storage** to share the SD data with your PC.
+2. Open **Settings → USB & FTP**. Choose **Share SD over USB** or **Start FTP over Wi-Fi** on a trusted network.
 3. Copy a `.t113theme` file to **Theme** on that drive. Loose JPG and PNG files go in **Wallpapers**.
-4. Eject the disk on the PC and reclaim storage on the handheld.
+4. Finish transfers. For USB, eject the disk on the PC and reclaim storage on the handheld. For FTP, choose **Stop FTP**.
 5. Reclaiming through Startup reloads the active pack. For new packs open **Appearance** or choose **Reload**. Use the arrows beside the swatches to see the next page. Select the theme.
 
 To change only the wallpaper, use the bottom arrows to preview each image.

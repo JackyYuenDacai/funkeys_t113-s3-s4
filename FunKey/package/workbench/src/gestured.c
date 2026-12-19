@@ -95,11 +95,13 @@ static enum gesture process(struct sensor *s, struct input_event e)
                          (uint32_t)e.input_event_sec * 1000u + e.input_event_usec/1000);
 }
 
-static int launcher_menu(void)
+bool screenshot(void);
+
+static int launcher_menu(char command)
 {
     int fd = socket(AF_UNIX, SOCK_DGRAM|SOCK_CLOEXEC|SOCK_NONBLOCK, 0);
     if (fd < 0) return -1;
-    int n = sendto(fd, "M", 1, 0, (const struct sockaddr *)&menu_addr, sizeof(menu_addr));
+    int n = sendto(fd, &command, 1, 0, (const struct sockaddr *)&menu_addr, sizeof(menu_addr));
     int error = errno;
     close(fd);
     return n == 1 ? 0 : -error;
@@ -107,12 +109,12 @@ static int launcher_menu(void)
 
 /* Keep reading gestures while the separate menu owns the display. */
 static pid_t overlay;
-static void game_menu(void)
+static void game_menu(bool returning)
 {
     if (overlay > 0) return;
     overlay = fork();
     if (!overlay) {
-        execl("/usr/bin/t113boy-startup", "t113boy-startup", "--game-menu", (char *)NULL);
+        execl("/usr/bin/t113boy-startup", "t113boy-startup", returning ? "--return-menu" : "--game-menu", (char *)NULL);
         _exit(127);
     }
 }
@@ -122,9 +124,16 @@ static void dispatch(enum gesture g)
     struct controls c;
     if (g == NONE || controls_load(&c) || !c.enabled) return;
     enum action a = c.binding[g];
-    if (a == SYSTEM_MENU) {
-        if (launcher_menu() == -ECONNREFUSED) game_menu();
-    } else if (a != DISABLED) adjust_control(a);
+    if (a == SCREENSHOT) {
+        launcher_menu('I');
+        if (!screenshot()) fprintf(stderr,"Cannot save Gallery screenshot\n");
+    } else if (a == SYSTEM_MENU || a == TO_STARTUP || a == OPEN_POWER || a == OPEN_SETTINGS) {
+        char cmd = a == TO_STARTUP ? 'H' : a == OPEN_POWER ? 'P' : a == OPEN_SETTINGS ? 'S' : 'M';
+        if (launcher_menu(cmd) == -ECONNREFUSED) game_menu(a == TO_STARTUP);
+    } else if (a != DISABLED) {
+        adjust_control(a);
+        launcher_menu('I');
+    }
 }
 
 /* Use the same supervised menu that a gesture would open. The child
@@ -135,12 +144,12 @@ static void check_game_battery(void)
     int pid = overlay_target(&legacy);
     if (pid <= 1) return;
     battery_tick();
-    if (battery_warning_due(pid)) game_menu();
+    if (battery_warning_due(pid)) game_menu(false);
 }
 
 int main(int argc, char **argv)
 {
-    if (argc == 2 && !strcmp(argv[1], "--menu")) return launcher_menu() != 0;
+    if (argc == 2 && !strcmp(argv[1], "--menu")) return launcher_menu('M') != 0;
     if (argc != 1) return 1;
     struct sensor s;
     int fd = -1;

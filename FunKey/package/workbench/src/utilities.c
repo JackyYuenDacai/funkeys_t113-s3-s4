@@ -6,7 +6,7 @@
 #include <string.h>
 
 const char *const utility_names[] = {
-    "Save manager", "Files", "ROM scan", "Storage", "Gallery", "Play timer", "Boot mode", "Music", "Web browser"
+    "Save manager", "Files", "ROM scan", "Storage", "Gallery", "Play timer", "Music", "Web browser"
 };
 #define SET(dst, ...) snprintf(dst, sizeof(dst), __VA_ARGS__)
 static enum utility tool;
@@ -181,6 +181,11 @@ void utility_close(void)
     g_clear_pointer(&items,g_ptr_array_unref);
 }
 
+bool utility_busy(void)
+{
+    return task || tool==SAVE_BACKUP || (tool==MUSIC && playback==PLAYING);
+}
+
 bool utility_tick(void)
 {
     if (tool == SAVE_BACKUP) return save_manager_tick();
@@ -309,6 +314,7 @@ void utility_view(struct view *v)
 #else
 void utility_open(enum utility item) { tool = item; if (tool == SAVE_BACKUP) save_manager_open(); }
 void utility_close(void) { if (tool == SAVE_BACKUP) save_manager_close(); }
+bool utility_busy(void) { return tool==MUSIC || tool==SAVE_BACKUP; }
 bool utility_tick(void) { return tool == SAVE_BACKUP && save_manager_tick(); }
 bool utility_key(enum key key) { return tool == SAVE_BACKUP ? save_manager_key(key) : key == WB_B; }
 void utility_tap(int row) { if (tool == SAVE_BACKUP) save_manager_tap(row); }

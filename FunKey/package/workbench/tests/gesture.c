@@ -28,7 +28,22 @@ int main(void)
     assert(gesture_frame(&t,NULL,0,250) == PINCH_OUT);
     gesture_frame(&t,a,2,0);
     gesture_frame(&t,b,2,200);
-    assert(gesture_frame(&t,NULL,0,250) == NONE);
+    assert(gesture_frame(&t,NULL,0,250) == TWO_UP);
+    for (int n=2;n<=3;n++) {
+        struct point right[]={{2,450,500},{6,950,500},{9,700,450}};
+        gesture_frame(&t,a,n,0);
+        gesture_frame(&t,right,n,200);
+        assert(gesture_frame(&t,NULL,0,270)==(n==2?TWO_RIGHT:THREE_RIGHT));
+        gesture_frame(&t,right,n,0);
+        gesture_frame(&t,a,n,200);
+        assert(gesture_frame(&t,NULL,0,270)==(n==2?TWO_LEFT:THREE_LEFT));
+        gesture_frame(&t,a,n,0);
+        assert(gesture_frame(&t,NULL,0,100)==(n==2?TWO_TAP:THREE_TAP));
+        gesture_frame(&t,a,n,0);
+        assert(gesture_frame(&t,NULL,0,800)==(n==2?TWO_HOLD:THREE_HOLD));
+        gesture_frame(&t,a,n,0);
+        assert(gesture_frame(&t,NULL,0,500)==NONE);
+    }
     for (int i = 0; i < 5; ++i) {
         gesture_frame(&t,a,3,0);
         gesture_frame(&t,b,3,200);
