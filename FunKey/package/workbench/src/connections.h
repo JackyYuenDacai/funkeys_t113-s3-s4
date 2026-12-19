@@ -5,7 +5,7 @@
 
 enum service { WIFI, BLUETOOTH, USB_STORAGE, WIFI_SSH };
 enum operation { STATUS, POWER, SCAN, JOIN, DROP_LINK, FORGET, SHARE, RECLAIM,
-                 TRUST_DEVICE, AUTO_RECONNECT, FTP_START, FTP_STOP };
+                 TRUST_DEVICE, AUTO_RECONNECT, FTP_START, FTP_STOP, KEY_PREVIEW, KEY_INSTALL };
 enum security { OPEN, PSK, UNSUPPORTED };
 
 /* Only display/compare prompts carry a code. Entered secrets travel back
@@ -36,6 +36,7 @@ struct peer {
 };
 struct connections {
     enum service service;
+    char fingerprint[51];
     bool powered, shared, mounted, cable;
     char ftp_host[16], ftp_password[13];
     char status[72], message[64];
@@ -44,6 +45,7 @@ struct connections {
 };
 struct request {
     enum service service;
+    char fingerprint[51];
     enum operation op;
     bool enable;
     struct peer target;
@@ -54,6 +56,7 @@ struct request {
 void connection_start(const struct request *request);
 bool connection_poll(struct connections *out);
 void connection_finish(void);
+void ssh_import(const char *path, const struct request *r, struct connections *out);
 void connection_ssh(const struct request *request, struct connections *out);
 void connection_ftp(enum operation op, struct connections *out);
 void connection_ftp_stop(void);

@@ -571,7 +571,14 @@ static gpointer worker(gpointer arg)
     result = (struct connections){.service=r->service};
     if (r->service == WIFI) wifi(r, &result);
     else if (r->service == BLUETOOTH) bluetooth(r, &result);
-    else if (r->service == WIFI_SSH) connection_ssh(r,&result);
+    else if (r->service == WIFI_SSH) {
+        connection_ssh(r, &result);
+        if (r->op == KEY_PREVIEW || r->op == KEY_INSTALL) {
+            if (!mounted() || share("is_sharing") || connection_ftp_alive())
+                SET(result.message, "Reclaim USB storage and stop FTP first");
+            else ssh_import("/mnt/t113boy.pub", r, &result);
+        }
+    }
     else storage(r, &result);
     OPENSSL_cleanse(r, sizeof(*r));
     g_free(r);

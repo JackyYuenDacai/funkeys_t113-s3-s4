@@ -4,7 +4,7 @@
 #include "catalog.h"
 #include "wb.h"
 
-enum game_action { GAME_STAY, GAME_HOME, GAME_CLASSIC };
+enum game_action { GAME_STAY, GAME_HOME, GAME_RESUME };
 
 void games_enter(void);
 void games_open_recent(void);

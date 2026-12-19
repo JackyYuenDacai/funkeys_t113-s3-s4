@@ -91,6 +91,11 @@ void connection_start(const struct request *r)
     current->service = r->service;
     current->message[0] = 0;
     if (r->service == WIFI_SSH) {
+        current->fingerprint[0] = 0;
+        if (r->op == KEY_PREVIEW)
+            strcpy(current->fingerprint, "SHA256:0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefg");
+        if (r->op == KEY_INSTALL && *r->fingerprint)
+            strcpy(current->message, "Simulated key authorized");
         if (r->op == POWER) current->powered = r->enable;
     } else if (r->service == USB_STORAGE) {
         if (r->op == SHARE || r->op == RECLAIM) current->shared = r->op == SHARE;

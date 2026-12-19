@@ -4,7 +4,7 @@
 
 #define SET(dst, ...) snprintf(dst, sizeof(dst), __VA_ARGS__)
 static struct connections data;
-static enum { LIST, DETAILS, PASSWORD, CONFIRM, TRUST_PROMPT } screen;
+static enum { LIST, DETAILS, PASSWORD, CONFIRM, TRUST_PROMPT, KEY_PROMPT } screen;
 static int selected, peer, layout;
 static int return_row;
 static char return_address[18];
@@ -28,7 +28,8 @@ static void run(enum operation op)
 {
     reclaiming = op == RECLAIM || op == FTP_STOP;
     struct request r = {.service=data.service, .op=op, .enable=!data.powered};
-    if (screen != LIST) r.target = data.peers[peer];
+    if (op == KEY_INSTALL) SET(r.fingerprint, "%s", data.fingerprint);
+    if (screen == DETAILS || screen == CONFIRM || screen == TRUST_PROMPT) r.target = data.peers[peer];
     return_address[0] = 0;
     if (op == TRUST_DEVICE || op == AUTO_RECONNECT || (op == STATUS && screen == DETAILS)) {
         SET(return_address, "%s", r.target.address);
@@ -49,7 +50,7 @@ static void run(enum operation op)
         data.service == WIFI ? "Joining network..." : "Connecting device...",
         "Disconnecting...", "Forgetting...", "Sharing SD data...", "Remounting SD data...",
         "Updating device trust...", "Updating auto reconnect...",
-        "Starting FTP...", "Stopping FTP..."};
+        "Starting FTP...", "Stopping FTP...", "Reading public key...", "Authorizing key..."};
     SET(data.message, "%s", messages[op]);
 }
 
@@ -97,6 +98,7 @@ bool connections_tick(void)
         data.message[0] = 0;
     } else return false;
     selected = layout = 0;
+    if (!busy && data.service == WIFI_SSH && *data.fingerprint) screen = KEY_PROMPT;
     if (!busy && return_address[0] && data.service == BLUETOOTH && data.powered) {
         for (int i = 0; i < data.count; ++i) {
             if (!data.peers[i].saved || strcmp(data.peers[i].address, return_address)) continue;
@@ -122,7 +124,7 @@ static int rows(void)
     if (screen == PASSWORD) return 40;
     if (screen == CONFIRM || screen == TRUST_PROMPT) return 2;
     if (screen == DETAILS) return !data.peers[peer].saved ? 1 : data.service == BLUETOOTH ? 5 : 2;
-    if (data.service == WIFI_SSH) return 2;
+    if (data.service == WIFI_SSH) return screen == KEY_PROMPT ? 2 : 3;
     if (data.service == USB_STORAGE) return data.shared || !data.mounted ? 2 : 3;
     return data.powered ? 3 + data.count : 2;
 }
@@ -181,7 +183,13 @@ static void activate(void)
         else { screen = DETAILS; selected = 0; }
         return;
     }
+    if (screen == KEY_PROMPT) {
+        if (selected) run(KEY_INSTALL);
+        else { screen = LIST; selected = 2; }
+        return;
+    }
     if (screen == LIST) {
+        if (data.service == WIFI_SSH && selected == 2) { run(KEY_PREVIEW); return; }
         if (data.service == USB_STORAGE) {
             if (*data.ftp_host) {
                 if (selected == 0) run(FTP_STOP);
@@ -225,6 +233,7 @@ bool connections_key(enum key key)
     if (busy && !prompt.id) return false;
     if (key == WB_B) {
         erase();
+        if (screen == KEY_PROMPT) { screen = LIST; selected = 2; return false; }
         if (screen == LIST) {
             if (*data.ftp_host) {
                 SET(data.message, "Finish transfers and select Stop FTP");
@@ -370,11 +379,19 @@ void connections_view(struct view *v)
             else SET(v->cards[3].tag, "--");
             card(v, 4, GI_WARN, "Forget", "Remove the bond, trust and auto reconnect");
         } else if (p->saved) card(v, 1, GI_WARN, "Forget", "Remove saved connection");
+    } else if (screen == KEY_PROMPT) {
+        SET(v->title, "Allow root access?");
+        SET(v->subtitle, "Compare the fingerprint with your PC before allowing access");
+        card(v, 0, GI_BACK, "Cancel", "Leave authorized keys unchanged");
+        card(v, 1, GI_WARN, "Authorize this key", "Grants root access whenever SSH is enabled");
+        card(v, 2, GI_USB, "t113boy.pub", data.fingerprint);
+        SET(v->hint, "On the PC run ssh-keygen -lf t113boy.pub");
     } else if (data.service == WIFI_SSH) {
         card(v, 0, GI_POWER, data.powered ? "Stop Wi-Fi SSH" : "Start Wi-Fi SSH",
              data.powered ? "Stops new logins. Existing shells stay open." : "Root access using your authorized key");
         SET(v->cards[0].tag,"%s",data.powered ? "On" : "Off");
         card(v, 1, GI_REFRESH, "Refresh", "Check the Wi-Fi listener on port 2222");
+        card(v, 2, GI_USB, "Import public key", "Copy t113boy.pub to the USB drive, then reclaim storage");
         if (!*data.message) SET(v->hint,"USB SSH is separate. Wi-Fi SSH starts off after reboot.");
     } else if (data.service == USB_STORAGE) {
         if (*data.ftp_host) {

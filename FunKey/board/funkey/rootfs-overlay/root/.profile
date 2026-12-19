@@ -78,7 +78,7 @@ resize() {
 }
 
 # Only the automatic console login starts the UI. Keep the serial shell
-# independent of the LCD session, including Instant Play and Classic.
+# independent of the LCD session, including Instant Play.
 case "$(readlink /proc/$$/fd/0 2>/dev/null)" in
     /dev/console|/dev/ttyS0)
         /usr/bin/setsid -f /usr/local/sbin/t113boy-session </dev/null >/dev/null 2>&1

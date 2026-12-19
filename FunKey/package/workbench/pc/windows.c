@@ -32,7 +32,6 @@ static RECT viewport;
 static bool tapping;
 static POINT origin;
 static DWORD last_tick;
-static lv_obj_t *handoff;
 
 /* The DIB is top-down with the same 16-bit channel masks and row order as fb0. */
 static const struct {
@@ -60,35 +59,6 @@ static bool panel_point(RECT r, int x, int y, POINT *p)
     p->x = (x - r.left) * WIDTH / (r.right - r.left);
     p->y = (y - r.top) * HEIGHT / (r.bottom - r.top);
     return true;
-}
-
-/* Original frontend handoffs leave the embedded process. Simulate this
- * transition locally, without trying to start Linux programs on the PC. */
-static void show_handoff(void)
-{
-    handoff = lv_obj_create(lv_scr_act());
-    lv_obj_remove_style_all(handoff);
-    lv_obj_set_size(handoff, 950, 374);
-    lv_obj_center(handoff);
-    lv_obj_set_style_radius(handoff, 34, 0);
-    lv_obj_set_style_border_width(handoff, 5, 0);
-    lv_obj_set_style_border_color(handoff, lv_color_hex(0x60f4c2), 0);
-    lv_obj_set_style_bg_color(handoff, lv_color_hex(0x080f2b), 0);
-    lv_obj_set_style_bg_opa(handoff, LV_OPA_COVER, 0);
-    lv_obj_t *label = lv_label_create(handoff);
-    lv_obj_set_style_text_font(label, &lv_font_montserrat_32, 0);
-    lv_obj_set_style_text_color(label, lv_color_hex(0xf6f8ff), 0);
-    lv_obj_set_style_text_align(label, LV_TEXT_ALIGN_CENTER, 0);
-    lv_label_set_text_static(label, "PC demo\n\nThe handheld would open Instant Play\n"
-                             "or the original launcher here.\n\nTap or press Esc to return.");
-    lv_obj_center(label);
-}
-
-static void return_home(void)
-{
-    if (handoff) lv_obj_del(handoff);
-    handoff = NULL;
-    wb_reopen();
 }
 
 static void flush(lv_disp_drv_t *drv, const lv_area_t *area, lv_color_t *pixels)
@@ -136,11 +106,6 @@ static void paint(HWND hwnd)
 
 static void key_down(WPARAM vk, bool repeat)
 {
-    if (wb_done()) {
-        if (!repeat && (vk == 'A' || vk == 'B' || vk == VK_RETURN || vk == VK_BACK || vk == VK_ESCAPE))
-            return_home();
-        return;
-    }
     switch (vk) {
     case VK_UP:    wb_key(WB_UP); return;
     case VK_DOWN:  wb_key(WB_DOWN); return;
@@ -180,8 +145,7 @@ static LRESULT CALLBACK window_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         lv_tick_inc(now - last_tick);
         last_tick = now;
         if (wb_play_pending()) wb_play_selected();
-        if (!wb_done()) wb_tick();
-        else if (!handoff) show_handoff();
+        wb_tick();
         lv_timer_handler();
         return 0;
     }
@@ -201,8 +165,7 @@ static LRESULT CALLBACK window_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         if (msg == WM_LBUTTONUP && GetCapture() == hwnd) {
             bool tap = tapping;
             ReleaseCapture();
-            if (tap && wb_done()) return_home();
-            else if (tap) wb_tap(origin.x, origin.y);
+            if (tap) wb_tap(origin.x, origin.y);
         }
         return 0;
     }

@@ -14,7 +14,6 @@
 #ifndef WB_MOUNT
 #define WB_MOUNT "/mnt"
 #endif
-#define GAMES_FLAG "games-first"
 #define CONTROLS_FILE "controls-v1"
 #define DIR_FLAGS (O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW)
 #define NEW_FILE (O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC)
@@ -54,36 +53,6 @@ const char *wb_library_directory(void)
     static char dir[512];
     int n = snprintf(dir, sizeof(dir), "%s/FunKey/workbench", WB_MOUNT);
     return n > 0 && (size_t)n < sizeof(dir) ? dir : NULL;
-}
-
-bool wb_games_enabled(void)
-{
-    int dir = storage(false, false);
-    if (dir < 0) return false;
-    struct stat st;
-    bool set = !fstatat(dir, GAMES_FLAG, &st, AT_SYMLINK_NOFOLLOW) && S_ISREG(st.st_mode);
-    close(dir);
-    return set;
-}
-
-int wb_games_first(bool enabled)
-{
-    int dir = storage(false, enabled);
-    if (dir < 0) return !enabled && dir == -ENOENT ? 0 : dir;
-    int rc = 0;
-    struct stat st;
-    if (!fstatat(dir, GAMES_FLAG, &st, AT_SYMLINK_NOFOLLOW)) {
-        if (!S_ISREG(st.st_mode)) rc = -EINVAL;
-        else if (!enabled && unlinkat(dir, GAMES_FLAG, 0)) rc = -errno;
-    } else if (errno != ENOENT) {
-        rc = -errno;
-    } else if (enabled) {
-        int fd = openat(dir, GAMES_FLAG, NEW_FILE, 0644);
-        if (fd < 0 || close(fd)) rc = -errno;
-    }
-    if (!rc && fsync(dir)) rc = -errno;
-    close(dir);
-    return rc;
 }
 
 static bool settings_name(const char *name)

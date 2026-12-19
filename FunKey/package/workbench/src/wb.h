@@ -21,7 +21,7 @@ enum home_tile { HOME_GAMES, HOME_UTILITIES, HOME_TOOLS, HOME_SETTINGS, HOME_REC
 #define WB_BYTES_PER_ROW 12
 #define GAME_ROWS 7
 enum game_icon {
-    GI_PAD, GI_STAR, GI_CLOCK, GI_CPU, GI_CLASSIC, GI_ROM, GI_PLAY,
+    GI_PAD, GI_STAR, GI_CLOCK, GI_CPU, GI_ROM, GI_PLAY,
     GI_CHECK, GI_REFRESH, GI_SEARCH, GI_LAYER, GI_WARN, GI_BACK,
     GI_WIFI, GI_BLUETOOTH, GI_BATTERY, GI_USB, GI_POWER
 };
@@ -36,7 +36,7 @@ struct view {
     char title[40], subtitle[80], lines[WB_ROWS][WB_COLS], hint[96];
     int selected;
     int volume, controller_battery;
-    int brightness, boot_choice, gesture_page;
+    int brightness, gesture_page;
     enum dialog dialog;
     bool in_game, legacy_menu, loading;
     bool music, playing;
@@ -67,7 +67,7 @@ bool wb_sleeping(void);
 /* NULL on acceptance, otherwise a short user-visible error. */
 const char *wb_request_power(bool restart);
 void wb_shutdown(void);
-void wb_reopen(void);
+bool wb_resume_requested(void);
 bool wb_play_pending(void);
 void wb_play_selected(void);
 int wb_save_log(const char *prefix, const char *data, size_t len);
@@ -75,8 +75,6 @@ int wb_settings_read(const char *name, void *buf, size_t size);
 int wb_settings_write(const char *name, const void *data, size_t size);
 int wb_logs(char lines[][WB_COLS], int cap);
 int wb_read_log(const char *name, char lines[][WB_COLS], int cap);
-int wb_games_first(bool enabled);
-bool wb_games_enabled(void);
 int wb_volume(void);
 int board_battery(void);
 int controller_battery(void);

@@ -50,7 +50,7 @@ static struct {
     enum page battery_origin;
     bool power_settings, powering_down;
     int confirm_power;
-    bool done, from_tools, games_first, dirty;
+    bool done, from_tools, resume, dirty;
     int utility, volume;
     bool quick, overlay, legacy, native;
     bool can_return, confirm_exit, return_home;
@@ -65,7 +65,7 @@ static struct {
     char rows[(WB_SERIAL_BYTES + WB_BYTES_PER_ROW - 1) / WB_BYTES_PER_ROW][WB_COLS];
 } state;
 
-enum { BATTERY_ROW = 7, CONTROLLER_ROW = 8, POWER_ROW = 9, STYLE_ROW = 10, SSH_ROW = 11, SETTINGS_ROWS = 12, QUICK_ROWS = 8 };
+enum { BATTERY_ROW = 7, CONTROLLER_ROW = 8, POWER_ROW = 9, STYLE_ROW = 4, SSH_ROW = 3, SETTINGS_ROWS = WB_ROWS, QUICK_ROWS = 8 };
 static const unsigned idle_seconds[] = {0, 30, 60, 120, 300, 600, 1800};
 static const char *const idle_labels[] = {"Off", "30 sec", "1 min", "2 min", "5 min", "10 min", "30 min"};
 static const char *const power_names[] = {"Screen sleep", "Restart", "Power off"};
@@ -155,10 +155,6 @@ static void enter(enum page page)
     case PAGE_GPIO: case PAGE_DISPLAY: case PAGE_SYSTEM:
         load_rows();
         break;
-    case PAGE_SETTINGS:
-        state.games_first = wb_games_enabled();
-        state.row = state.games_first;
-        break;
     case PAGE_TOOLS:
         state.from_tools = false;
         break;
@@ -243,20 +239,17 @@ static void make_view(struct view *v)
         if (*state.message) SET(v->lines[9], "%.44s", state.message);
         break;
     case PAGE_SETTINGS:
-        SET(v->subtitle, "%.60s", state.message[0] ? state.message : "Startup, connections and controls");
-        v->boot_choice = state.games_first;
-        SET(v->lines[0], "Startup");
-        SET(v->lines[1], "Classic");
-        SET(v->lines[2], "Wi-Fi");
-        SET(v->lines[3], "Bluetooth");
-        SET(v->lines[4], "USB & FTP");
+        SET(v->subtitle, "Connections and controls");
+        SET(v->lines[0], "Wi-Fi");
+        SET(v->lines[1], "Bluetooth");
+        SET(v->lines[2], "USB & FTP");
+        SET(v->lines[SSH_ROW], "SSH remote");
+        SET(v->lines[STYLE_ROW], "Appearance");
         SET(v->lines[5], "Gestures");
         SET(v->lines[6], "Sound effects");
         SET(v->lines[BATTERY_ROW], "Battery");
         SET(v->lines[CONTROLLER_ROW], "Controllers");
         SET(v->lines[POWER_ROW], "Power");
-        if (state.row < 2)
-            SET(v->hint, "Hold Start or touch at boot for Startup");
         v->selected = state.row;
         break;
     case PAGE_BUTTONS:
@@ -484,12 +477,7 @@ void wb_init(void)
 
 bool wb_done(void) { return state.done; }
 
-void wb_reopen(void)
-{
-    state.done = false;
-    enter(PAGE_HOME);
-    refresh();
-}
+bool wb_resume_requested(void) { return state.resume; }
 
 bool wb_play_pending(void)
 {
@@ -541,7 +529,7 @@ void wb_play_selected(void)
 static void game_action(enum game_action action)
 {
     if (action == GAME_HOME) wb_home();
-    if (action == GAME_CLASSIC) state.done = true;
+    if (action == GAME_RESUME) state.resume = state.done = true;
 }
 
 void wb_shutdown(void)
@@ -769,10 +757,6 @@ void wb_key(enum key key)
     } else if (state.page == PAGE_SETTINGS) {
         if (key == WB_A && state.row == STYLE_ROW) {
             enter(PAGE_APPEARANCE);
-        } else if (key == WB_A && state.row == SSH_ROW) {
-            enter(PAGE_CONNECTIONS);
-            state.row = SSH_ROW;
-            connections_enter(WIFI_SSH);
         } else if (key == WB_A && state.row == POWER_ROW) {
             enter(PAGE_POWER);
         } else if (key == WB_A && state.row == BATTERY_ROW) {
@@ -782,22 +766,16 @@ void wb_key(enum key key)
         } else if (key == WB_A && state.row >= 5) {
             preferences_load();
             enter(state.row == 5 ? PAGE_GESTURES : PAGE_SOUNDS);
-        } else if (key == WB_A && state.row >= 2) {
+        } else if (key == WB_A) {
             int row = state.row;
             enter(PAGE_CONNECTIONS);
             state.row = row;
-            connections_enter((enum service)(row - 2));
-        } else if (key == WB_A) {
-            int error = wb_games_first(state.row == 1);
-            if (error == 0) state.games_first = state.row == 1;
-            SET(state.message, "%.60s", error ? strerror(-error) : "Startup setting saved");
-        } else if (key != WB_START) {
-            if (key == WB_LEFT || key == WB_RIGHT)
-                state.row = state.row >= STYLE_ROW ? (state.row ^ 1) : (state.row+5)%10;
-            else if (state.row >= STYLE_ROW) state.row = (state.row-STYLE_ROW)*5 + (key == WB_UP ? 4 : 0);
-            else if (key == WB_DOWN && state.row%5 == 4) state.row = STYLE_ROW + state.row/5;
-            else if (key == WB_UP && state.row%5 == 0) state.row = STYLE_ROW + state.row/5;
-            else state.row += key == WB_UP ? -1 : 1;
+            connections_enter((enum service)row);
+        } else if (key == WB_LEFT || key == WB_RIGHT) {
+            state.row = (state.row + SETTINGS_ROWS/2) % SETTINGS_ROWS;
+        } else if (key == WB_UP || key == WB_DOWN) {
+            int height = SETTINGS_ROWS/2;
+            state.row = state.row/height*height + (state.row + (key == WB_UP ? height-1 : 1)) % height;
         }
     } else if (state.page == PAGE_BUTTONS) {
         SET(state.message, "%s", buttons[key]);

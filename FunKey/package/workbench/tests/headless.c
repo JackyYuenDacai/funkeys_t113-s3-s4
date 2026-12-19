@@ -20,7 +20,6 @@
  * services are stubbed. No window, filesystem or hardware needed. */
 static unsigned pixels, passes, scans, reads, frame;
 static enum page inspected;
-static bool games;
 static int restarts, shutdowns;
 static bool accept_power;
 const char *wb_request_power(bool restart)
@@ -76,8 +75,6 @@ int wb_play(const struct wb_emulator *emu, const char *rom, char *err, size_t n)
     assert(0);
     return -1;
 }
-int wb_games_first(bool enabled) { games = enabled; return 0; }
-bool wb_games_enabled(void) { return games; }
 int wb_save_log(const char *prefix, const char *p, size_t n)
 {
     (void)prefix; (void)p; (void)n;
@@ -114,7 +111,7 @@ static void press(enum key key)
 
 static void bluetooth_keypad(void)
 {
-    wb_tap(150, 751); /* Settings -> Bluetooth */
+    wb_tap(150, 500); /* Settings -> Bluetooth */
     wb_tick();
     wb_tap(220, 320+2*121); /* Scan */
     wb_tick();
@@ -177,7 +174,7 @@ static void power_menu(void)
     assert(restarts == 1 && !shutdowns && !wb_done());
     press(WB_B);
     wb_tap(820, 740); /* Settings */
-    wb_tap(770, 895);
+    wb_tap(770, 1010);
     wb_tap(890, 490);
     accept_power = true;
     wb_tap(820, 925);
@@ -270,8 +267,11 @@ int main(void)
     press(WB_B); press(WB_DOWN); press(WB_A); press(WB_B);
     press(WB_DOWN); press(WB_A); press(WB_UP); press(WB_B);
     press(WB_B); press(WB_RIGHT); press(WB_A);
-    press(WB_DOWN); press(WB_A);
-    assert(games && !wb_done());
+    press(WB_DOWN); press(WB_A); /* Bluetooth, formerly the boot selector */
+    struct view connection = {0};
+    connections_view(&connection);
+    assert(!strcmp(connection.title,"Bluetooth") && !wb_done());
+    press(WB_B);
     wb_system_menu();
     press(WB_B); /* Resume the same Settings row */
     wb_tap(770, 320);
@@ -302,8 +302,15 @@ int main(void)
     press(WB_DOWN); press(WB_A); /* Empty recently played */
     wb_tap(220, 308); /* Back to library */
     press(WB_UP);
-    press(WB_UP); press(WB_A); /* Classic launcher */
-    assert(wb_done());
+    page=(struct view){0};
+    games_view(&page);
+    assert(!page.lines[4][0] && !strcmp(page.lines[3],"Emulators"));
+    wb_tap(220, 320+4*121); /* Old launcher tile is inert. */
+    assert(!wb_done() && !wb_resume_requested());
+    press(WB_UP); press(WB_A); /* Wrap to Emulators */
+    page=(struct view){0};
+    games_view(&page);
+    assert(!wb_done() && !wb_resume_requested() && !strcmp(page.title,"Emulators"));
     wb_shutdown();
     wb_init();
     wb_game_menu(true, false);
@@ -376,7 +383,7 @@ int main(void)
     wb_tap(800,420); /* Wake without opening Utilities. */
     assert(!wb_sleeping() && render_tile_at(820,420)==HOME_UTILITIES);
     wb_shortcut('S');
-    wb_tap(800,1020);
+    wb_tap(200,838);
     wb_tick();
     struct view ssh={0};
     connections_view(&ssh);

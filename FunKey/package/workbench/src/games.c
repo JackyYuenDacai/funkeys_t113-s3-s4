@@ -84,7 +84,7 @@ void games_enter(void)
     }
 #ifndef WB_PC
     struct stat st;
-    g.resume = !stat("/mnt/instant_play", &st);
+    g.resume = !stat("/mnt/instant_play", &st) && S_ISREG(st.st_mode);
 #endif
 }
 
@@ -104,7 +104,7 @@ void games_leave(void)
 static int count(void)
 {
     switch (g.page) {
-    case LIBRARY: return 5;
+    case LIBRARY: return g.resume ? 5 : 4;
     case SYSTEMS: case MANAGE: return wb_system_count;
     case ROMS: return g.matches + 1; /* search or rescan */
     case SEARCH: return 40;
@@ -306,7 +306,7 @@ static enum game_action select_item(void)
     switch (g.page) {
     case LIBRARY: {
         static const enum screen pages[] = {SYSTEMS, RECENT, FAVORITES, MANAGE};
-        if (i == COUNT(pages)) return GAME_CLASSIC;
+        if (i == COUNT(pages)) return g.resume ? GAME_RESUME : GAME_STAY;
         show(pages[i]);
         break;
     }
@@ -352,7 +352,7 @@ static enum game_action select_item(void)
             }
             i -= 2;
         }
-        if (i == 0 && g.resume) return GAME_CLASSIC;
+        if (i == 0 && g.resume) return GAME_RESUME;
         if (i == 0 && ready()) {
             g.pending = true;
         } else if (i <= 1) {
@@ -478,8 +478,8 @@ static void library(struct view *v)
     SET(number, "%d", shelf_count(true));
     card(v, 2, GI_STAR, "Favorites", "Your saved games across all systems", number);
     card(v, 3, GI_CPU, "Emulators", "Check installations and set defaults", "");
-    card(v, 4, GI_CLASSIC, g.resume ? "Resume Instant Play" : "Classic launcher",
-         g.resume ? "Continue the pending game first" : "Leave Workbench for the original frontend", "");
+    if (g.resume)
+        card(v, 4, GI_PLAY, "Resume Instant Play", "Continue the pending game first", "");
 }
 
 static void save_card(struct view *v, int row, int index, bool resume)
@@ -516,7 +516,7 @@ static void details_view(struct view *v)
         card(v, 1, GI_CLOCK, "Browse saves", "Choose a checkpoint or save slot", badge);
         card(v, 2, GI_REFRESH, "Start new game", "Boot the ROM and keep in-game saves", "");
     } else if (g.resume)
-        card(v, 0, GI_CLASSIC, "Resume pending session", "Finish Instant Play before starting a different ROM", "");
+        card(v, 0, GI_PLAY, "Resume pending session", "Finish Instant Play before starting a different ROM", "");
     else if (ready())
         card(v, 0, GI_PLAY, g.pending ? "Starting..." : "Play", e->name, g.platform->id);
     else

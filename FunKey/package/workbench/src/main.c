@@ -362,12 +362,6 @@ static int scan_inputs(struct pollfd *inputs, int n)
     return n;
 }
 
-static bool held_start(int fd)
-{
-    if (fd == touch_fd) return pressed(fd, BTN_TOUCH);
-    return pressed(fd, KEY_S) || pressed(fd, BTN_START);
-}
-
 /* /etc/fkgpiod.conf maps the pad to U/D/L/R, A/B, S and Q. Also accept
  * physical keyboards and gamepads, without taking exclusive input access. */
 static void dispatch(const struct input_event *e)
@@ -390,8 +384,8 @@ static void dispatch(const struct input_event *e)
     case KEY_A: case KEY_ENTER: case BTN_A:     wb_key(WB_A); break;
     case KEY_B: case KEY_BACKSPACE: case BTN_B: wb_key(WB_B); break;
     case KEY_S: case BTN_START:                 wb_key(WB_START); break;
-    case BTN_MODE:                              wb_system_menu(); break;
-    case KEY_Q: case KEY_ESC:                   interrupted = 1; break;
+    case BTN_MODE: case KEY_Q:                  wb_system_menu(); break;
+    case KEY_ESC:                               wb_key(WB_B); break;
     }
 }
 
@@ -612,8 +606,8 @@ int main(int argc, char **argv)
 {
     bool returning = argc == 2 && !strcmp(argv[1], "--return-menu");
     bool overlay = returning || (argc == 2 && !strcmp(argv[1], "--game-menu"));
-    if (argc > 2 || (argc == 2 && !overlay && strcmp(argv[1], "--held-start"))) {
-        fprintf(stderr, "usage: %s [--held-start|--game-menu|--return-menu]\n", argv[0]);
+    if (argc > 2 || (argc == 2 && !overlay)) {
+        fprintf(stderr, "usage: %s [--game-menu|--return-menu]\n", argv[0]);
         return EXIT_FAILURE;
     }
     struct sigaction sa = {.sa_handler = stop};
@@ -628,9 +622,6 @@ int main(int argc, char **argv)
     int count = scan_inputs(inputs, 0);
     if (overlay) {
         if (count) result = game_overlay(inputs, count, returning);
-    } else if (argc == 2) {
-        for (int i = 0; i < count; ++i)
-            if (held_start(inputs[i].fd)) result = EXIT_SUCCESS;
     } else if (!count) {
         fprintf(stderr, "workbench: no usable controller\n");
     } else {
@@ -665,6 +656,7 @@ int main(int argc, char **argv)
                     }
                     result = run(inputs, &count);
                 }
+                if (result == EXIT_SUCCESS && wb_resume_requested()) result = 10; /* t113boy-session */
                 wb_shutdown();
             }
             if (fd >= 0) {

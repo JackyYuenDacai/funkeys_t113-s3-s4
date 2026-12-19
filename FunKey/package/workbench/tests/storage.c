@@ -20,9 +20,6 @@ int main(void)
     test_mount = mkdtemp(path);
     assert(test_mount);
     assert(wb_logs(names, 4) == 0);
-    assert(!wb_games_enabled());
-    assert(!wb_games_first(true) && wb_games_enabled());
-    assert(!wb_games_first(false) && !wb_games_enabled());
     assert(wb_save_log("../other", can, sizeof(can) - 1) == -EINVAL);
     assert(!wb_save_log("can", can, sizeof(can) - 1));
     assert(!wb_save_log("can", can, sizeof(can) - 1));
@@ -30,7 +27,7 @@ int main(void)
     assert(wb_logs(names, 4) == 3);
     assert(strcmp(names[0], names[1]) > 0 && strcmp(names[1], names[2]) > 0);
     assert(wb_logs(rows, 1) == 1 && !strcmp(rows[0], names[0]));
-    assert(wb_read_log("../games-first", rows, 4) == -EINVAL);
+    assert(wb_read_log("../controls-v1", rows, 4) == -EINVAL);
     int logs = storage(true, false);
     assert(logs >= 0);
     for (int i = 0; i < 3; i++) {

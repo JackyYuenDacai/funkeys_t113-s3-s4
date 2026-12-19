@@ -197,6 +197,20 @@ int main(void)
     assert(connections_tick() && !strcmp(show().lines[0],"Stop Wi-Fi SSH"));
     connections_tap(0);
     assert(connections_tick() && !strcmp(show().lines[0],"Start Wi-Fi SSH"));
+    connections_tap(2);
+    assert(connections_tick() && !strcmp(show().lines[0],"Cancel") && show().selected == 0);
+    assert(strlen(show().cards[2].detail) == 50);
+    connections_tap(2); /* A repeated tap on Import must never authorize. */
+    assert(!strcmp(show().lines[0],"Cancel"));
+    connections_key(WB_A);
+    assert(!strcmp(show().lines[2],"Import public key"));
+    connections_tap(2);
+    assert(connections_tick() && !connections_key(WB_B));
+    connections_tap(2);
+    assert(connections_tick());
+    connections_tap(1);
+    assert(connections_tick() && strstr(show().hint,"authorized"));
+    assert(!strcmp(show().lines[0],"Start Wi-Fi SSH"));
     connections_leave();
     connections_enter(USB_STORAGE);
     assert(connections_tick());

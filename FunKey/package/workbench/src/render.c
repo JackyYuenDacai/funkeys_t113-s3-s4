@@ -410,8 +410,7 @@ static lv_area_t action_area(int i)
     if(current==PAGE_GESTURES && i>=5) return rect(28+(i-5)*522,929,502,90);
     if(current==PAGE_GESTURES || current==PAGE_SOUNDS) return rect(28,262+i*132,1024,116);
     if (current==PAGE_SETTINGS || current==PAGE_TOOLS) {
-        if(i>=10) return rect(28+(i-10)*522,972,502,126);
-        int h=current==PAGE_SETTINGS ? 142 : 170;
+        int h=170;
         return rect(28+i/5*522,262+i%5*h,502,h-16);
     }
     if (current==PAGE_APPEARANCE) {
@@ -463,7 +462,7 @@ int render_tile_at(int x, int y)
 int render_row_at(int x,int y)
 {
     int n=current==PAGE_POWER ? CONFIRM_ROW+1 : current==PAGE_QUICK ? 8 :
-          current==PAGE_SETTINGS ? 12 : current==PAGE_TOOLS ? 10 : current==PAGE_APPEARANCE ? MOTION_ROW+1 :
+          (current==PAGE_SETTINGS || current==PAGE_TOOLS) ? WB_ROWS : current==PAGE_APPEARANCE ? MOTION_ROW+1 :
           current==PAGE_GESTURES ? 7 : current==PAGE_SOUNDS ? 5 : 0;
     if(n) {
         for(int i=0;i<n;i++) if(inside(action_area(i),x,y)) return i;
@@ -606,20 +605,19 @@ static void home_screen(void)
 
 static void settings_screen(void)
 {
-    static const enum icon settings[]={HOME,GRID,RADIO,BT,USB,HAND,SOUND,CELL,PAD,SHUTDOWN,COLORS,CONSOLE};
+    static const enum icon settings[]={RADIO,BT,USB,CONSOLE,COLORS,HAND,SOUND,CELL,PAD,SHUTDOWN};
     static const enum icon tools[]={SCOPE,CONSOLE,CHIP,PINS,DOCUMENT,SCREEN,INFO,COLORS,PAD,SLIDERS};
     bool prefs=current==PAGE_SETTINGS;
-    for(int i=0;i<(prefs ? 12 : 10);i++) {
+    for(int i=0;i<WB_ROWS;i++) {
         lv_area_t a=action_area(i);
         int h=lv_area_get_height(&a),x=a.x1,cy=a.y1+h/2;
         if(!visible(a.y1,h)) continue;
-        bool active=model.selected==i, boot=prefs && model.boot_choice==i;
+        bool active=model.selected==i;
         unsigned color=prefs && i==9 ? colors->red : tint(i);
         panel(a,color,active);
         badge(prefs ? settings[i] : tools[i],x+77,cy,96,color,active);
-        text(x+145,cy,boot ? 265 : 335,i==10 ? "Appearance" : i==11 ? "SSH remote" : model.lines[i],
+        text(x+145,cy,335,model.lines[i],
              &lv_font_montserrat_40,active ? NAVY : WHITE,LV_TEXT_ALIGN_LEFT);
-        if(boot) icon(OK,x+450,cy,50,active ? NAVY : MINT,active ? color : TILE);
     }
 }
 
@@ -855,7 +853,7 @@ static void quick_screen(void)
 
 static void game_icon(enum game_icon id,int y,unsigned c)
 {
-    static const enum icon symbols[]={PAD,STAR,TIME,CHIP,HOME,CARD,PLAY,OK,RELOAD,
+    static const enum icon symbols[]={PAD,STAR,TIME,CHIP,CARD,PLAY,OK,RELOAD,
         FIND,LAYERS,ALERT,BACK,RADIO,BT,CELL,USB,SHUTDOWN};
     badge(symbols[id],94,y,88,c,false);
 }
@@ -1155,7 +1153,7 @@ void render_view(enum page page, const struct view *v, int battery)
             lv_obj_invalidate_area(screen,&a);
         }
     } else if (page==PAGE_POWER || page==PAGE_QUICK || page==PAGE_SETTINGS || page==PAGE_TOOLS) {
-        if(model.boot_choice!=v->boot_choice || model.in_game!=v->in_game ||
+        if(model.in_game!=v->in_game ||
            model.legacy_menu!=v->legacy_menu || memcmp(v->lines,model.lines,sizeof(v->lines)))
             lv_obj_invalidate(screen);
         else if (model.selected!=v->selected) {

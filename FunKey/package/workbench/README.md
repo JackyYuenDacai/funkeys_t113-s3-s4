@@ -1,6 +1,6 @@
 # t113boy-startup
 
-The T113 startup screen runs after assembly tests and before Instant Play.
+The T113 startup screen runs after assembly tests.
 It uses the bundled LVGL 8 sources, Linux evdev and a single 1080 × 32
 RGB565 drawing strip. It reads the visible framebuffer offset and stride
 without changing the display mode. The strip uses 67.5 KiB and the LVGL
@@ -53,17 +53,13 @@ file tools are exempt. This uses screen sleep and leaves Linux running.
 
 The console login starts `t113boy-session` under `setsid` with standard
 streams redirected to `/dev/null`. Startup and its games leave the serial
-shell available. A session lock prevents duplicate launches. Classic and
-Instant Play wait for Startup to exit.
+shell available. A session lock prevents duplicate launches. Startup
+retries after a display or input failure and ignores old boot preferences.
+Q opens the System Menu and Esc goes back.
 
-**Games** opens the ROM library. **Games → Classic launcher** leaves
-Workbench and runs the original frontend. When a saved session is pending,
-**Resume Instant Play** takes its place so the session is preserved.
-**Settings → Classic** starts the original sequence at boot. Hold Start or keep
-a finger on the screen through the end of boot to enter Workbench once.
-The setting lives in `/mnt/FunKey/workbench/games-first`. If fb0 is
-incompatible, no suitable input is available, or the last input disappears,
-boot continues to the existing launcher. Menu or Esc also exits.
+**Games** opens the ROM library. Pick **Browse ROMs**, **Recently played**,
+**Favorites** or **Emulators**. **Resume Instant Play** appears only if a
+saved session is pending. After it ends, the boot session runs Startup again.
 
 ## Appearance
 
@@ -87,7 +83,7 @@ The gauge reads T113Boy PMHID or its unbound STM32 on I²C bus 0, then
 falls back to an identified system battery. Missing readings show dashes.
 The original `funkey-workbench` path remains available for boot scripts.
 
-Open **Settings** to choose the startup screen or manage connections.
+Open **Settings** to manage connections, controls, appearance and power.
 
 ![PC simulator showing Utilities, Settings, Gestures, Power and file sharing](examples/controls.jpg)
 
@@ -173,18 +169,32 @@ Open **Settings** to choose the startup screen or manage connections.
 
 ### SSH setup
 
-Each handheld needs its own host key and an authorized public key.
-For a fresh image, use a trusted serial console with the root filesystem
-writable. Create `/root/.ssh` with mode 700. If the host key is missing,
-run `dropbearkey -t ed25519 -f /root/.ssh/t113boy_host_ed25519`.
-Append the PC's public key to `/root/.ssh/authorized_keys` and set both
-files to mode 600. Restore the read-only mount after provisioning.
-Keep private keys out of the SD share and the repository.
+The handheld accepts a single OpenSSH Ed25519 public key from the shared
+SD drive. Approval grants root access. Each PC should have its own key.
+Keep the private key on the PC.
 
-Open **Settings → SSH remote → Start Wi-Fi SSH**. If the PC uses
-`~/.ssh/t113boy`, run `ssh -i ~/.ssh/t113boy -p 2222 root@ADDRESS`
-with the address on screen. Compare the first host fingerprint with
-`dropbearkey -y -f /root/.ssh/t113boy_host_ed25519` on the console.
+1. On a new PC, run `ssh-keygen -t ed25519 -f ~/.ssh/t113boy`. If a key
+   already exists, keep it. Use `ssh-keygen -lf ~/.ssh/t113boy.pub` to
+   display the public key fingerprint.
+2. In **Settings → USB & FTP**, select **Share SD over USB**. Copy only
+   `t113boy.pub` to the top level of the shared drive beside `Gallery/`.
+   Eject the drive on the PC and select **Reclaim storage**.
+3. Go to **Settings → SSH remote → Import public key**. Compare the full
+   SHA256 fingerprint with the PC. Select **Authorize this key** only
+   when they match. Cancel is selected initially. Copying a file alone
+   never authorizes a key. This step leaves existing keys in place and
+   creates a private host key on a fresh image.
+4. Select **Start Wi-Fi SSH** and run
+   `ssh -i ~/.ssh/t113boy -p 2222 root@ADDRESS` using the displayed address.
+   On first connection, verify the handheld's host fingerprint separately.
+   A trusted serial console can show it with
+   `dropbearkey -y -f /root/.ssh/t113boy_host_ed25519`.
+
+Authorization persists in `/root/.ssh/authorized_keys` after the file on
+the shared drive is removed. To revoke access, remove the corresponding
+line from that file on the root filesystem using a trusted console.
+
+![SSH settings, fingerprint review and the Games library in the simulator](examples/ssh.jpg)
 
 ### Low battery during play
 
@@ -402,8 +412,7 @@ on first use. Its 29 fictional titles and emulator entries are empty
 files. PC launches show the selected ROM, program and core. The simulator
 uses the same LVGL renderer and controller as the device, simulates bus
 traffic and never executes the mock files. Favorites, recents and emulator
-choices persist inside the mock card. Debug logs and boot preferences
-stay in memory.
+choices persist inside the mock card. Debug logs stay in memory.
 
 Try **Settings → Bluetooth → Scan** with the simulated **Legacy PIN speaker**
 (`0042`) or **Passkey sensor** (`012345`). These codes work only in the
@@ -554,8 +563,8 @@ cmake --build /tmp/funkey-wb
 (cd /tmp/funkey-wb && ctest --output-on-failure)
 ```
 
-On hardware, check touch and D-pad navigation, the Games fallback, and
-opening the panel with Start on the following boot. Confirm UART0 and
+On hardware, check touch and D-pad navigation, game exits and the
+return to Startup after reboot. Confirm UART0 and
 UART1 are reserved, test a USB serial loopback, and compare captured CAN
 frames against a known transmitter on an isolated test bus. Reopen a saved
 capture in Logs. Use the [display handoff checks](../../../DISP2_HANDOFF.md)

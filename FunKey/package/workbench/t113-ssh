@@ -14,7 +14,64 @@ running() {
     [ "$(readlink "/proc/$pid/exe")" = /usr/sbin/dropbear ] &&
         tr '\000' '\n' <"/proc/$pid/cmdline" | grep -qxF "$pidfile"
 }
+authorize() {
+    # Startup already verified the SSH wire format and fingerprint. Accept
+    # only the public base64 field and preserve any restrictions on old keys.
+    body=$1
+    [ "${#body}" = 68 ] || fail "Invalid public key"
+    case "$body" in *[!a-zA-Z0-9+/]*) fail "Invalid public key";; esac
+    case "$body" in AAAAC3NzaC1lZDI1NTE5AAAAI*) ;; *) fail "Expected an Ed25519 key";; esac
+    dir=/root/.ssh
+    auth=$dir/authorized_keys
+    [ ! -L "$dir" ] && [ ! -L "$auth" ] && [ ! -L "$key" ] || fail "Check SSH file paths"
+    existing=0
+    if [ -e "$auth" ]; then
+        [ -f "$auth" ] || fail "Check authorized_keys"
+        existing=$(awk -v k="$body" '$1 !~ /^#/ {for(i=2;i<=NF;i++) if($(i-1)=="ssh-ed25519" && $i==k) found=1}
+                                     END {print found+0}' "$auth") || fail "Cannot read authorized_keys"
+    fi
+    if [ "$existing" = 1 ] && [ -s "$key" ]; then echo "Key already authorized"; return; fi
+    readonly_root=0
+    if grep -q ' / ext4 ro,' /proc/mounts; then
+        mount -o remount,rw / || fail "Cannot update SSH settings"
+        readonly_root=1
+    else
+        grep -q ' / ext4 rw,' /proc/mounts || fail "Check the root filesystem"
+    fi
+    tmp=
+    cleanup() {
+        if [ -n "$tmp" ]; then rm -f "$tmp"; fi
+        sync
+        if [ "$readonly_root" = 1 ]; then
+            mount -o remount,ro / || fail "Check root mount after key import"
+        fi
+    }
+    trap cleanup EXIT
+    trap 'exit 1' INT TERM HUP
+    mkdir -p "$dir"
+    chmod 700 "$dir"
+    if [ ! -e "$key" ]; then
+        /usr/bin/dropbearkey -t ed25519 -f "$key" >/dev/null || fail "Cannot create host key"
+    fi
+    [ -s "$key" ] || fail "Check SSH host key"
+    chmod 600 "$key"
+    if [ "$existing" = 0 ]; then
+        tmp=$(mktemp "$dir/keys.XXXXXX")
+        if [ -s "$auth" ]; then
+            cat "$auth" >"$tmp"
+            printf '\n' >>"$tmp"
+        fi
+        printf 'ssh-ed25519 %s\n' "$body" >>"$tmp"
+        chmod 600 "$tmp"
+        mv -f "$tmp" "$auth"
+        tmp=
+    fi
+    cleanup
+    trap - EXIT INT TERM HUP
+    echo "Key authorized"
+}
 case "${1:-}" in
+    authorize) authorize "${2:-}"; exit 0 ;;
     stop)
         if running; then
             kill "$pid" || fail "Could not stop SSH"

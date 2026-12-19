@@ -240,10 +240,7 @@ int wb_read_log(const char *name, char lines[][WB_COLS], int cap)
     return count;
 }
 
-static bool games_first;
 int controller_battery(void) { return -1; }
-int wb_games_first(bool enabled) { games_first = enabled; return 0; }
-bool wb_games_enabled(void) { return games_first; }
 
 int wb_inspect(enum page page, char lines[][WB_COLS], int cap)
 {
