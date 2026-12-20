@@ -2,6 +2,7 @@
 #undef NDEBUG
 #include "appearance.h"
 #include "motion.h"
+#include "damage.h"
 #include "formula.h"
 #include "theme_cache.h"
 #include <assert.h>
@@ -59,6 +60,29 @@ static void test_package(int dir)
     assert(!pack_read(dir,"../sample.t113theme",&output,NULL));
 }
 
+static void compare_animation(uint32_t now)
+{
+    lv_area_t full={0,0,WALL_W-1,WALL_H-1}, dirty;
+    size_t bytes=WALL_W*WALL_H*sizeof(lv_color_t);
+    g_autofree lv_color_t *scene=g_malloc(bytes), *canvas=g_malloc(bytes), *expected=g_malloc(bytes);
+    g_autofree uint8_t *mask=g_malloc(WALL_W*WALL_H);
+    for(int j=0;j<WALL_W*WALL_H;j++) {
+        scene[j].full=(uint16_t)j;
+        mask[j]=j%101;
+    }
+    memcpy(canvas,scene,bytes);
+    lv_draw_ctx_t ctx={.buf=expected,.buf_area=&full,.clip_area=&full};
+    struct damage changed;
+    for(int i=0;i<30;i++) {
+        if(i==7) motion_input();
+        assert(motion_step(now+34*i,70,i>=12,PAGE_HOME,&dirty));
+        memcpy(expected,scene,bytes);
+        motion_draw(&ctx,mask);
+        motion_compose(canvas,scene,mask,&changed);
+        assert(!memcmp(expected,canvas,bytes));
+    }
+}
+
 static void test_wallpapers(int dir)
 {
     static const char *const names[]={"Wave","Arcade","Pocket","Aurora"};
@@ -84,6 +108,7 @@ static void test_wallpapers(int dir)
         ctx.buf=memset(second,0,bytes);
         motion_draw(&ctx,NULL);
         assert(memcmp(first,second,bytes));
+        compare_animation(68);
         appearance_change(MOTION_ROW,0);
         assert(!motion_step(68,90,false,PAGE_HOME,&dirty));
         appearance_change(MOTION_ROW,0);
@@ -151,6 +176,13 @@ static void test_matrix(int dir)
     assert(motion_step(1120,10,true,PAGE_UTILITY,&dirty));
     motion_draw(&ctx,NULL);
     assert(memcmp(before,pixels,sizeof pixels));
+    assert(motion_step(11120,10,true,PAGE_UTILITY,&dirty));
+    assert(motion_wait(11120,500)==200);
+    assert(!motion_step(11200,10,true,PAGE_UTILITY,&dirty));
+    motion_input();
+    assert(motion_step(11201,10,true,PAGE_UTILITY,&dirty));
+    assert(motion_wait(11201,500)==33);
+    compare_animation(11235);
     appearance_change(MOTION_ROW,0);
     assert(!appearance_motion());
     appearance_change(MOTION_ROW,0);

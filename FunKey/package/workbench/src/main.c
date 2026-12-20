@@ -1,4 +1,4 @@
-/* Linux adapter for the G1392 panel. Keep the LCD mode and page unchanged. */
+/* Linux adapter for the G1392 panel. Keep the LCD mode unchanged. */
 #define _POSIX_C_SOURCE 200809L
 #include <dirent.h>
 #include <errno.h>
@@ -22,11 +22,13 @@
 #include "lvgl.h"
 #include "wb.h"
 #include "motion.h"
+#include "render.h"
 #include "appearance.h"
 #include "system_menu.h"
 #include "overlay.h"
 #include "gamepad.h"
 #include "t113_crop.h"
+#include "present.h"
 #include "controller.h"
 #include <sys/wait.h>
 
@@ -34,8 +36,11 @@
 #error Workbench requires native RGB565 and the LVGL software tick
 #endif
 
-enum { PANEL_W = 1080, PANEL_H = 1240, ROWS = 32, MAX_INPUTS = 8 };
-static lv_color_t pixels[PANEL_W * ROWS];
+enum { PANEL_W = 1080, PANEL_H = 1240, MAX_INPUTS = 8 };
+static lv_color_t pixels[PANEL_W * PANEL_H];
+static struct presentation pages;
+static struct fb_var_screeninfo mode;
+static int display_fd;
 static struct fb_fix_screeninfo fix;
 static uint8_t *mapping, *visible;
 static volatile sig_atomic_t interrupted;
@@ -90,6 +95,10 @@ static int open_fb(struct fb_var_screeninfo *resume_crop)
                 if (resume_crop) *resume_crop = crop;
             }
             visible = mapping + var.yoffset * fix.line_length + var.xoffset * sizeof(lv_color_t);
+            mode = var;
+            display_fd = fd;
+            /* The overlay borrows only the paused game's current page. */
+            present_begin(&pages, !resume_crop && two_pages(&var, &fix));
             return fd;
         }
         perror("workbench: mmap fb0");
@@ -99,20 +108,59 @@ static int open_fb(struct fb_var_screeninfo *resume_crop)
     return -1;
 }
 
+static void present(void)
+{
+    struct damage copy;
+    present_damage(&pages, &copy);
+    if (pages.flip) {
+        struct fb_var_screeninfo pan = mode;
+        pan.yoffset = mode.yoffset ? 0 : PANEL_H;
+        uint8_t *back = mapping + pan.yoffset * fix.line_length;
+        damage_copy(back, fix.line_length, pixels, &copy);
+        /* sunxi_fb_pan_display waits for the display update. Only reuse
+         * the old front after this call returns. */
+        if (!ioctl(display_fd, FBIOPAN_DISPLAY, &pan)) {
+            visible = back;
+            mode.yoffset = pan.yoffset;
+            return;
+        }
+        perror("Startup: page flip failed, using visible page");
+        pages.flip = false;
+    }
+    damage_copy(visible, fix.line_length, pixels, &copy);
+}
+
+static void show_motion(const struct damage *changed)
+{
+    damage_merge(&pages.dirty, changed);
+    present();
+}
+
 static void flush(lv_disp_drv_t *driver, const lv_area_t *area, lv_color_t *src)
 {
-    if (area->x1 >= 0 && area->y1 >= 0 && area->x2 < PANEL_W && area->y2 < PANEL_H &&
-        area->x1 <= area->x2 && area->y1 <= area->y2) {
-        size_t count = area->x2 - area->x1 + 1;
-        for (int y = area->y1; y <= area->y2; ++y) {
-            uint8_t *row = visible + y * fix.line_length;
-            memcpy(row + area->x1 * sizeof(*src), src, count * sizeof(*src));
-            src += count;
-        }
-    } else {
+    /* LVGL 8 direct mode passes the whole canvas and keeps the actual
+     * changed area in the draw context until flush returns. */
+    const lv_area_t *clip = driver->draw_ctx->clip_area;
+    if (src != pixels || !clip || clip->x1 < 0 || clip->y1 < 0 ||
+        clip->x2 >= PANEL_W || clip->y2 >= PANEL_H ||
+        clip->x1 > clip->x2 || clip->y1 > clip->y2 ||
+        lv_area_get_width(area) != PANEL_W || lv_area_get_height(area) != PANEL_H) {
         interrupted = 1;
+    } else {
+        damage_add(&pages.dirty, clip);
+        if (lv_disp_flush_is_last(driver)) present();
     }
     lv_disp_flush_ready(driver);
+}
+
+/* SDL and several other launch targets start writing at offset zero. */
+static void handoff(void)
+{
+    if (pages.flip && mode.yoffset) {
+        const lv_area_t full = {0, 0, PANEL_W - 1, PANEL_H - 1};
+        damage_add(&pages.dirty, &full);
+        present();
+    }
 }
 
 static bool has(const unsigned char *bits, unsigned code)
@@ -497,7 +545,8 @@ static int run(struct pollfd *inputs, int *count)
             wait=motion_wait(lv_tick_get()+end-now,wait);
         }
         inputs[*count] = (struct pollfd){.fd = watch, .events = POLLIN};
-        if (poll(inputs, *count + 1, wait) < 0) {
+        inputs[*count + 1] = (struct pollfd){.fd = menu, .events = POLLIN};
+        if (poll(inputs, *count + 2, wait) < 0) {
             if (errno == EINTR) continue;
             goto fail;
         }
@@ -563,8 +612,9 @@ static int game_overlay(struct pollfd *inputs, int count, bool returning)
             lv_init();
             lv_disp_draw_buf_t buffer;
             lv_disp_drv_t driver;
-            lv_disp_draw_buf_init(&buffer, pixels, NULL, PANEL_W * ROWS);
+            lv_disp_draw_buf_init(&buffer, pixels, NULL, PANEL_W * PANEL_H);
             lv_disp_drv_init(&driver);
+            driver.direct_mode = 1;
             driver.hor_res = PANEL_W;
             driver.ver_res = PANEL_H;
             driver.draw_buf = &buffer;
@@ -618,7 +668,7 @@ int main(int argc, char **argv)
     sigaction(SIGUSR1, &sa, NULL);
 
     int result = EXIT_FAILURE;
-    struct pollfd inputs[MAX_INPUTS + 1];
+    struct pollfd inputs[MAX_INPUTS + 2];
     int count = scan_inputs(inputs, 0);
     if (overlay) {
         if (count) result = game_overlay(inputs, count, returning);
@@ -630,13 +680,15 @@ int main(int argc, char **argv)
             lv_init();
             lv_disp_draw_buf_t buffer;
             lv_disp_drv_t driver;
-            lv_disp_draw_buf_init(&buffer, pixels, NULL, PANEL_W * ROWS);
+            lv_disp_draw_buf_init(&buffer, pixels, NULL, PANEL_W * PANEL_H);
             lv_disp_drv_init(&driver);
+            driver.direct_mode = 1;
             driver.hor_res = PANEL_W;
             driver.ver_res = PANEL_H;
             driver.draw_buf = &buffer;
             driver.flush_cb = flush;
             if (lv_disp_drv_register(&driver)) {
+                render_canvas(pixels, show_motion);
                 if (touch_fd >= 0) wb_enable_touch();
                 wb_init();
                 result = run(inputs, &count);
@@ -644,6 +696,7 @@ int main(int argc, char **argv)
                     /* Drop stale input and the fb mapping before starting the
                      * emulator. SDL may pan or reconfigure fb0 while we wait. */
                     lv_refr_now(NULL);
+                    handoff();
                     release_inputs(inputs, count);
                     munmap(mapping, fix.smem_len);
                     close(fd);
@@ -657,6 +710,7 @@ int main(int argc, char **argv)
                     result = run(inputs, &count);
                 }
                 if (result == EXIT_SUCCESS && wb_resume_requested()) result = 10; /* t113boy-session */
+                if (fd >= 0) handoff();
                 wb_shutdown();
             }
             if (fd >= 0) {

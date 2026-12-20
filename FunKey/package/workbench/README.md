@@ -1,12 +1,26 @@
 # t113boy-startup
 
 The T113 startup screen runs after assembly tests.
-It uses the bundled LVGL 8 sources, Linux evdev and a single 1080 × 32
-RGB565 drawing strip. It reads the visible framebuffer offset and stride
-without changing the display mode. The strip uses 67.5 KiB and the LVGL
-pool reserves 128 KiB. Other memory includes the capture buffers, log rows,
+It uses the bundled LVGL 8 sources, Linux evdev and a 1080 × 1240
+RGB565 canvas in RAM (2.55 MiB). Startup presents a finished frame by
+switching framebuffer pages. Each hidden page receives both the current
+changes and any updates it missed on the previous frame. Startup restores
+page zero before launching games. Single-page devices and the in-game
+overlay copy the finished changes to the visible page. The LVGL pool
+reserves 128 KiB. Other memory includes the capture buffers, log rows,
 program code and stack. Animated themes additionally cache an RGB565 scene
 and a coverage mask, about 3.8 MiB at full resolution.
+
+During wallpaper animation the launcher restores the old and new particle
+positions from the cached scene in 32 × 16 pixel blocks. Navigation draws
+the new view before the next animation step. Wallpaper updates drop to at
+most 5 Hz after 10 seconds without input. The next input restores the
+theme's frame rate. This is separate from the user’s auto-sleep setting.
+
+The Linux host test `launcher_pages` checks the visible page against the
+RAM canvas after each update, including partial changes and padded rows.
+The `themes` test compares incremental animation with full redraws for
+all five bundled packs when the host theme libraries are available.
 
 ![T113Boy boot logo](examples/t113boy-boot.png)
 

@@ -2,6 +2,10 @@
 #define WB_RENDER_H
 
 #include "wb.h"
+#include "lvgl.h"
+
+struct damage;
+void render_canvas(lv_color_t *canvas, void (*show)(const struct damage *));
 
 void render_animate(uint32_t now);
 void render_init(bool touch);

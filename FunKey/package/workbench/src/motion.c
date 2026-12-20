@@ -1,6 +1,7 @@
 #include "motion.h"
 #include "appearance.h"
 #include "formula.h"
+#include "damage.h"
 #include <string.h>
 #include <time.h>
 
@@ -11,7 +12,9 @@ struct particle {
 static struct particle particles[64];
 static struct animation rules;
 static uint32_t deadline,seed;
-static unsigned remainder;
+static unsigned remainder, rate;
+static uint32_t last_input;
+static bool activity;
 
 int motion_wait(uint32_t now,int limit)
 {
@@ -21,7 +24,7 @@ int motion_wait(uint32_t now,int limit)
 }
 static int pulse,tick;
 
-void motion_input(void) { pulse=100; }
+void motion_input(void) { pulse=100; activity=true; }
 void motion_pause(void) { rules.count=0; }
 
 static unsigned roll(unsigned limit)
@@ -42,16 +45,29 @@ bool motion_step(uint32_t now,int battery,bool playing,enum page page,lv_area_t 
     if(!appearance_motion()) { rules.count=0; return false; }
     const struct animation *a=&appearance_active()->animation;
     bool init=memcmp(&rules,a,sizeof rules)!=0;
+    if(init || activity) {
+        last_input=now;
+        activity=false;
+    }
+    /* Keep menu input and the sleep timer independent of the wallpaper.
+     * Resume immediately on input, even midway through a long idle frame. */
+    unsigned fps=a->fps;
+    if(now-last_input>=10000u && fps>5) fps=5;
+    if(init || rate!=fps) {
+        rate=fps;
+        deadline=now;
+        remainder=0;
+    }
     if(!init && (int32_t)(now-deadline)<0) return false;
     /* Keep 33/33/34 ms cadence at 30 Hz, including rendering time.
      * After a slow transition start fresh instead of replaying missed ticks. */
-    if(init || now-deadline>=1000u/a->fps) {
+    if(now-deadline>=1000u/rate) {
         deadline=now;
         remainder=0;
     }
     remainder+=1000;
-    deadline+=remainder/a->fps;
-    remainder%=a->fps;
+    deadline+=remainder/rate;
+    remainder%=rate;
     if(init) {
         rules=*a;
         seed=now^(uint32_t)time(NULL);
@@ -95,7 +111,34 @@ bool motion_step(uint32_t now,int battery,bool playing,enum page page,lv_area_t 
     return true;
 }
 
-/* Draw only the intersection of the animation, the sprite and this LVGL strip. */
+/* Restore both the old and new sprite footprints before blending, including
+ * a trail's previous direction when the theme changes velocity. */
+void motion_compose(lv_color_t *canvas, const lv_color_t *scene,
+                    const uint8_t *mask, struct damage *changed)
+{
+    static struct damage previous;
+    struct damage next={0};
+    const struct animation *a=&rules;
+    lv_area_t screen={0,0,WALL_W-1,WALL_H-1};
+    lv_area_t bounds={a->x,a->y,a->x+a->width-1,a->y+a->height-1};
+    for(int i=0;i<a->count;i++) {
+        const struct particle *p=&particles[i];
+        int speed=LV_MAX(1,LV_MAX(LV_ABS(p->vx),LV_ABS(p->vy)));
+        int dx=(a->trail-1)*p->vx*a->size/speed, dy=(a->trail-1)*p->vy*a->size/speed;
+        int x=a->x+p->x, y=a->y+p->y;
+        lv_area_t span={x-LV_MAX(dx,0),y-LV_MAX(dy,0),
+                        x-LV_MIN(dx,0)+a->size-1,y-LV_MIN(dy,0)+a->size-1}, clip;
+        if(_lv_area_intersect(&clip,&bounds,&span)) damage_add(&next,&clip);
+    }
+    *changed=next;
+    damage_merge(changed,&previous);
+    previous=next;
+    damage_copy((uint8_t *)canvas,WALL_W*sizeof(*canvas),scene,changed);
+    lv_draw_ctx_t frame={.buf=canvas,.buf_area=&screen,.clip_area=&bounds};
+    motion_draw(&frame,mask);
+}
+
+/* Draw only the intersection of the animation, sprite and clipping area. */
 void motion_draw(lv_draw_ctx_t *ctx,const uint8_t *mask)
 {
     if(!appearance_motion() || !rules.count ||

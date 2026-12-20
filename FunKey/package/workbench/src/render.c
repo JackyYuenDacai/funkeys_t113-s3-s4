@@ -1,6 +1,7 @@
 #include "render.h"
 #include "brand.h"
 #include "motion.h"
+#include "damage.h"
 #include "games.h"
 #include "utilities.h"
 #include "appearance.h"
@@ -948,15 +949,32 @@ static void music_controls(void)
     }
 }
 
+static lv_color_t *canvas;
+static void (*show_motion)(const struct damage *);
+
+void render_canvas(lv_color_t *buffer, void (*show)(const struct damage *))
+{
+    canvas=buffer;
+    show_motion=show;
+}
+
 void render_animate(uint32_t now)
 {
-    if(current==PAGE_SLEEP || current==PAGE_COLORS || model.image) { motion_pause(); return; }
+    if(current==PAGE_SLEEP || current==PAGE_COLORS || model.image || model.loading) { motion_pause(); return; }
+    /* A UI change already paints the particles over the updated scene.
+     * Present it immediately and leave the next motion step to the next pass. */
+    if(pending && scene) {
+        lv_refr_now(NULL);
+        pending=false;
+        return;
+    }
     lv_area_t dirty;
     if(motion_step(now,charge,model.playing,current,&dirty)) {
-        if(pending && scene) {
-            /* Finish all pending UI changes before reusing their pixels. */
-            lv_refr_now(NULL);
-            pending=false;
+        if(scene && canvas && show_motion) {
+            struct damage changed;
+            motion_compose(canvas,scene,light,&changed);
+            show_motion(&changed);
+            return;
         }
         lv_obj_invalidate_area(lv_scr_act(),&dirty);
         lv_refr_now(NULL);

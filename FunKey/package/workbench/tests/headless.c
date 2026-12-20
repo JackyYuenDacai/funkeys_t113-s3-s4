@@ -30,6 +30,52 @@ const char *wb_request_power(bool restart)
 }
 static lv_color_t strip[1080 * 32];
 
+#ifdef __linux__
+#include "present.h"
+static struct presentation pages;
+static lv_color_t canvas[1240][1080], panel[2][1240][1084];
+static int front;
+
+static void page_flush(lv_disp_drv_t *drv, const lv_area_t *area, lv_color_t *p)
+{
+    assert(p == canvas[0] && lv_area_get_size(area) == 1080 * 1240);
+    const lv_area_t *clip = drv->draw_ctx->clip_area;
+    assert(clip && clip->x1 >= 0 && clip->y1 >= 0 && clip->x2 < 1080 && clip->y2 < 1240);
+    pixels += lv_area_get_size(clip);
+    damage_add(&pages.dirty, clip);
+    if (lv_disp_flush_is_last(drv)) {
+        struct damage copy;
+        present_damage(&pages, &copy);
+        front ^= 1;
+        damage_copy((uint8_t *)panel[front], sizeof panel[0][0], p, &copy);
+        for (int i = 0; i < 1240; ++i) {
+            assert(!memcmp(panel[front][i], canvas[i], sizeof canvas[i]));
+            assert(panel[front][i][1080].full == 0xaaaa);
+        }
+        passes++;
+    }
+    lv_disp_flush_ready(drv);
+}
+
+static void test_pages(void)
+{
+    struct fb_var_screeninfo v = {.xres=1080, .xres_virtual=1080, .yres=1240,
+                                   .yres_virtual=2480, .yoffset=1240};
+    struct fb_fix_screeninfo f = {.line_length=2168, .smem_len=sizeof panel, .ypanstep=1};
+    assert(two_pages(&v, &f));
+    f.smem_len--;
+    assert(!two_pages(&v, &f));
+    f.smem_len++;
+    v.yoffset=1;
+    assert(!two_pages(&v, &f));
+    v.yoffset=0;
+    v.yres_virtual=1240;
+    assert(!two_pages(&v, &f));
+    memset(panel, 0xaa, sizeof panel);
+    present_begin(&pages, true);
+}
+#endif
+
 static void flush(lv_disp_drv_t *drv, const lv_area_t *a, lv_color_t *p)
 {
     assert(a->x1 >= 0 && a->x2 < 1080 && a->y1 >= 0 && a->y2 < 1240);
@@ -199,7 +245,7 @@ static void power_menu(void)
     wb_shutdown();
 }
 
-int main(void)
+int main(int argc, char **argv)
 {
     lv_disp_drv_t drv;
     lv_disp_draw_buf_t buffer;
@@ -210,11 +256,19 @@ int main(void)
     drv.hor_res = 1080;
     drv.ver_res = 1240;
     drv.flush_cb = flush;
+#ifdef __linux__
+    if (argc == 2 && !strcmp(argv[1], "--pages")) {
+        test_pages();
+        lv_disp_draw_buf_init(&buffer, canvas, NULL, 1080 * 1240);
+        drv.direct_mode = 1;
+        drv.flush_cb = page_flush;
+    }
+#endif
     assert(lv_disp_drv_register(&drv));
     wb_enable_touch();
     wb_init();
     lv_refr_now(NULL);
-    assert(pixels == 1080 * 1240 && passes >= 39 && frame);
+    assert(pixels == 1080 * 1240 && (drv.direct_mode ? passes == 1 : passes >= 39 && frame));
     pixels = 0;
     wb_tick();
     lv_refr_now(NULL);

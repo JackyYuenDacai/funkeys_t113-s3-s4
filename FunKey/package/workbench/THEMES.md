@@ -191,6 +191,10 @@ bytes and 16 stack slots and must end with one value. There is no file,
 network, process or loop instruction.
 
 **Settings → Appearance → Motion** switches animation on or off globally.
+Startup uses the pack's frame rate during navigation. After 10 seconds
+without input, it limits wallpaper updates to 5 per second. The next
+navigation input restores the pack's rate. This leaves display refresh,
+brightness, idle sleep settings and game speed unchanged.
 The switch is separate from the exported program. Sleep and color bars
 suspend updates. After editing, eject on the host and reclaim storage in
 Startup, or tap **Reload** to reread the active pack without restarting.

@@ -338,6 +338,7 @@ bool wb_sleeping(void) { return state.idle_blank || state.page == PAGE_SLEEP; }
 
 static void wake_screen(void)
 {
+    motion_input();
     connections_sleep(false);
     if (!state.idle_blank) enter(PAGE_POWER);
     state.idle_blank = false;
@@ -435,6 +436,7 @@ void wb_shortcut(char command)
     state.last_input = lv_tick_get();
     if (wb_sleeping()) { wake_screen(); return; }
     if (command == 'I') return;
+    motion_input();
     if (state.overlay) {
         if (command == 'H' && state.can_return) {
             state.confirm_exit = true;
@@ -521,6 +523,7 @@ void wb_play_selected(void)
         if (after > before && after - before < 7 * 86400) utility_played(after - before);
     }
     state.last_input = lv_tick_get();
+    motion_input();
     update_battery();
     preferences_load();
     refresh();
