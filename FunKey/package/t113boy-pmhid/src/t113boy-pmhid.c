@@ -2,6 +2,7 @@
 /* T113Boy STM32L053 power management and HID, based on Jacky Yuen's
  * T113BOY-PMHID driver. Keep the /dev/pmhid-67-* ABI and joystick layout.
  */
+#include <linux/delay.h>
 #include <linux/fs.h>
 #include <linux/i2c.h>
 #include <linux/input.h>
@@ -15,6 +16,9 @@
 #include <linux/workqueue.h>
 
 #define REG_CONTROL 0x00
+#define REG_POWER_PROTOCOL 0x03
+#define POWER_PROTOCOL_V1 0xb1
+#define REG_POWER_ACK 0x0e
 #define REG_VOLTAGE 0x10
 #define REG_POWER   0x50
 #define REG_SOH     0x60
@@ -46,6 +50,7 @@ struct pmhid {
 	struct input_dev *input;
 	struct notifier_block notifier;
 	struct delayed_work battery;
+	bool power_ack;
 	bool low;
 	struct pmhid_node nodes[ARRAY_SIZE(fields)];
 	/* An open file can outlive I2C unbind. */
@@ -193,6 +198,35 @@ static void pmhid_battery(struct work_struct *work)
 	schedule_delayed_work(&pm->battery, 5 * HZ);
 }
 
+/* The STM32 queues a command on I2C STOP. A successful write alone
+ * does not confirm that the firmware accepted it. Retries are idempotent.
+ * Older firmware does not implement readback, so retry bus errors only.
+ */
+static int pmhid_request_power(struct pmhid *pm, u8 command)
+{
+	int attempt, ret;
+
+	for (attempt = 0; attempt < 3; attempt++) {
+		if (attempt)
+			usleep_range(10000, 15000);
+		ret = i2c_smbus_write_byte_data(pm->client, REG_CONTROL, command);
+		if (ret)
+			continue;
+		if (!pm->power_ack)
+			return 0;
+		usleep_range(2000, 3000);
+		ret = i2c_smbus_read_byte_data(pm->client, REG_POWER_ACK);
+		if (ret == command)
+			return 0;
+		/* A simultaneous low-battery shutdown wins over restart. */
+		if (command == CMD_RESTART && ret == CMD_STANDBY)
+			return -ECANCELED;
+		if (ret >= 0)
+			ret = -EIO;
+	}
+	return ret;
+}
+
 static int pmhid_reboot(struct notifier_block *nb, unsigned long action, void *arg)
 {
 	struct pmhid *pm = container_of(nb, struct pmhid, notifier);
@@ -212,9 +246,13 @@ static int pmhid_reboot(struct notifier_block *nb, unsigned long action, void *a
 		return NOTIFY_DONE;
 	}
 	cancel_delayed_work_sync(&pm->battery);
-	ret = i2c_smbus_write_byte_data(pm->client, REG_CONTROL, command);
+	disable_irq(pm->client->irq);
+	ret = pmhid_request_power(pm, command);
+	enable_irq(pm->client->irq);
 	if (ret)
 		dev_err(&pm->client->dev, "Power command %#x failed (%d)\n", command, ret);
+	else if (pm->power_ack)
+		dev_info(&pm->client->dev, "STM32 accepted power command %#x\n", command);
 	else
 		dev_info(&pm->client->dev, "Sent power command %#x\n", command);
 	return NOTIFY_DONE;
@@ -242,6 +280,8 @@ static int pmhid_probe(struct i2c_client *client, const struct i2c_device_id *id
 	if (!pm)
 		return -ENOMEM;
 	pm->client = client;
+	pm->power_ack = i2c_smbus_read_byte_data(client, REG_POWER_PROTOCOL) ==
+			POWER_PROTOCOL_V1;
 	kref_init(&pm->refs);
 	mutex_init(&pm->lock);
 	ret = devm_add_action_or_reset(dev, pmhid_detach, pm);

@@ -1,0 +1,199 @@
+--- a/Core/Inc/sys_def.h
++++ b/Core/Inc/sys_def.h
+@@ -5,5 +5,13 @@
+
+ #define REG_SYS_CTR 0x00
+-#define REG_POWER_BOOT 0x02 /* bit 0 lock, 1 verified wake, 7 EEPROM error */
++#define REG_POWER_BOOT 0x02 /* bit 0 lock, 1 verified wake, 2 boost fallback, 3 gauge valid, 7 EEPROM error */
++#define REG_POWER_PROTOCOL 0x03
++#define POWER_PROTOCOL_V1 0xb1
++#define REG_OFF_MAH 0x04
++#define REG_WAKE_MAH 0x06
++#define REG_WAKE_MA 0x08
++#define REG_WAKE_MV 0x0a
++#define REG_WAKE_SOC 0x0c
++#define REG_POWER_ACK 0x0e
+ #define REG_RESET_FLAGS 0x01 /* RCC_CSR bits 31..24 captured at boot */
+ #define REG_BAT_VOL	0x10 //2b
+--- a/Core/Inc/sys_func.h
++++ b/Core/Inc/sys_func.h
+@@ -25,4 +25,5 @@
+ extern uint16_t 		bat_soc;
+ void sys_pack_bat_info(void);
++void sys_capture_wake(void);
+
+ #define SYS_INT_HIGH() HAL_GPIO_WritePin(GPIOC,GPIO_PIN_15,1)
+--- a/Core/Src/main.c
++++ b/Core/Src/main.c
+@@ -92,4 +92,17 @@
+     __HAL_RCC_WAKEUPSTOP_CLK_CONFIG(RCC_STOP_WAKEUPCLOCK_HSI);
+     HAL_DBGMCU_DisableDBGStopMode();
++
++    /* Disconnect input buffers and internal pulls on the unpowered
++     * application interfaces, joystick, buttons and the idle gauge bus.
++     * Keep SWD, PC13, LEDs, rail controls and charger pins unchanged. */
++    GPIO_InitTypeDef idle = { .Mode = GPIO_MODE_ANALOG, .Pull = GPIO_NOPULL };
++    idle.Pin = GPIO_PIN_0 | GPIO_PIN_1 | GPIO_PIN_2 | GPIO_PIN_3 |
++               GPIO_PIN_4 | GPIO_PIN_5 | GPIO_PIN_6 | GPIO_PIN_7 |
++               GPIO_PIN_11 | GPIO_PIN_12 | GPIO_PIN_15;
++    HAL_GPIO_Init(GPIOA, &idle);
++    idle.Pin = GPIO_PIN_0 | GPIO_PIN_1 | GPIO_PIN_2 | GPIO_PIN_3 |
++               GPIO_PIN_4 | GPIO_PIN_5 | GPIO_PIN_6 | GPIO_PIN_7 |
++               GPIO_PIN_10 | GPIO_PIN_11 | GPIO_PIN_12;
++    HAL_GPIO_Init(GPIOB, &idle);
+ }
+
+@@ -196,4 +209,6 @@
+             bat_soh = sample.soh;
+             bat_soc = sample.soc;
++            /* First valid reading after SW1, before restoring SoC power. */
++            sys_capture_wake();
+             sys_pack_bat_info();
+             sys_update_battery_state(bat_power, bat_soc);
+--- a/Core/Src/sys_func.c
++++ b/Core/Src/sys_func.c
+@@ -41,5 +41,8 @@
+ {
+     if (command == 0x11) sys_request_standby();
+-    if (command == 0x12) restart_requested = true;
++    else if (command == 0x12) restart_requested = true;
++    else return;
++    /* A bus ACK alone cannot prove this callback received the command. */
++    sys_i2c_reg[REG_POWER_ACK] = standby_requested ? 0x11 : 0x12;
+ }
+
+@@ -47,5 +50,8 @@
+  * zero. A partially programmed nonzero word also requires a real key. */
+ #define OFF_WORD (DATA_EEPROM_END - 3U)
+-#define OFF_VALUE 0x544F4646U
++/* Same EEPROM word and write count. Any nonzero value still locks,
++ * including legacy records or torn writes. Only decode our own tag. */
++#define OFF_TAG 0x544D0000U
++#define FALLBACK_KEY 0x424F4F53U
+ #define KEY_VALUE 0x57414B45U
+ static volatile uint32_t wake_key __attribute__((section(".noinit.power")));
+@@ -108,5 +114,5 @@
+ }
+
+-static void wait_for_sw1(void)
++static void wait_for_sw1(bool fallback)
+ {
+     /* A held key must first be released. Bounce, another interrupt or
+@@ -118,5 +124,5 @@
+         if (!pressed) armed = true;
+         if (armed && pressed) {
+-            wake_key = KEY_VALUE;
++            wake_key = fallback ? FALLBACK_KEY : KEY_VALUE;
+             HAL_NVIC_SystemReset();
+             return;
+@@ -134,8 +140,14 @@
+     uint8_t cause = sys_i2c_reg[REG_RESET_FLAGS];
+     sys_i2c_reg[REG_POWER_BOOT] = 0;
+-    if (!shutdown_record()) return;
++    sys_i2c_reg[REG_POWER_PROTOCOL] = POWER_PROTOCOL_V1;
++    sys_i2c_reg[REG_POWER_ACK] = 0;
++    uint32_t record = shutdown_record();
++    if (!record) return;
+     sys_i2c_reg[REG_POWER_BOOT] = 1;
+-    if (key == KEY_VALUE && (cause & 0x18U) == 0x10U) {
+-        sys_i2c_reg[REG_POWER_BOOT] |= 2;
++    if ((key == KEY_VALUE || key == FALLBACK_KEY) && (cause & 0x18U) == 0x10U) {
++        sys_i2c_reg[REG_POWER_BOOT] |= (key == FALLBACK_KEY) ? 6U : 2U;
++        uint16_t before = (record >> 16) == (OFF_TAG >> 16) ? (uint16_t)record : 0xffffU;
++        sys_i2c_reg[REG_OFF_MAH] = (uint8_t)before;
++        sys_i2c_reg[REG_OFF_MAH+1] = before >> 8;
+         return;
+     }
+@@ -143,5 +155,5 @@
+      * converter. Leave PA9 released, while the four SoC rails stay off. */
+     board_prepare_off();
+-    wait_for_sw1();
++    wait_for_sw1(true);
+ }
+
+@@ -154,5 +166,6 @@
+     board_prepare_off();
+     bool restart = restart_requested && !standby_requested && system_state != BAT_DRAINED;
+-    if (!restart && !record_shutdown(OFF_VALUE) && !record_shutdown(OFF_VALUE))
++    uint32_t record = OFF_TAG | (bat_capacity_full ? bat_capacity_current : 0xffffU);
++    if (!restart && !record_shutdown(record) && !record_shutdown(record))
+         sys_i2c_reg[REG_POWER_BOOT] |= 0x80;
+     SYS_PP_SYS_OFF_LOW();
+@@ -165,5 +178,23 @@
+         return;
+     }
+-    wait_for_sw1();
++    wait_for_sw1(false);
++}
++
++static void store_word(unsigned reg, uint16_t value)
++{
++    sys_i2c_reg[reg] = (uint8_t)value;
++    sys_i2c_reg[reg+1] = value >> 8;
++}
++
++/* Gauge estimates can move with load and relaxation. These are
++ * observations at wake, never treated as an integrated current. */
++void sys_capture_wake(void)
++{
++    if ((sys_i2c_reg[REG_POWER_BOOT] & 0x0aU) != 2U || rails_on) return;
++    store_word(REG_WAKE_MAH, bat_capacity_current);
++    store_word(REG_WAKE_MA, (uint16_t)bat_current);
++    store_word(REG_WAKE_MV, bat_voltage);
++    store_word(REG_WAKE_SOC, bat_soc);
++    sys_i2c_reg[REG_POWER_BOOT] |= 8U;
+ }
+
+--- a/power-fix/tests/test.c
++++ b/power-fix/tests/test.c
+@@ -123,4 +123,5 @@
+     sys_i2c_reg[REG_RESET_FLAGS] = soft ? 0x14 : 0x0c;
+     sys_check_shutdown();
++    assert(sys_i2c_reg[REG_POWER_PROTOCOL] == POWER_PROTOCOL_V1);
+     if (cold || soft) {
+         /* Mock reset returns here instead of jumping to the reset vector. */
+@@ -136,5 +137,6 @@
+         sys_i2c_reg[REG_RESET_FLAGS] = 0x14;
+         sys_check_shutdown();
+-        assert(!prepared && mock_word && sys_i2c_reg[REG_POWER_BOOT] == 3);
++        assert(!prepared && mock_word && sys_i2c_reg[REG_POWER_BOOT] == 7);
++        assert(sys_i2c_reg[REG_OFF_MAH] == 255 && sys_i2c_reg[REG_OFF_MAH+1] == 255);
+         assert(pins[GPIOA] == GPIO_PIN_9);
+         sys_update_battery_state(-100, 50);
+@@ -209,5 +211,10 @@
+     sys_update_battery_state(100, 4);
+     expect(1);
++    bat_capacity_full = 2416;
++    bat_capacity_current = 1756;
++    sys_capture_wake();
++    assert(!sys_i2c_reg[REG_POWER_BOOT]);
+     command(0x22);
++    assert(!sys_i2c_reg[REG_POWER_ACK]);
+     sys_service_power();
+     assert(!prepared);
+@@ -221,4 +228,6 @@
+     if (restart || both) command(0x12);
+     if (!restart) command(0x11);
++    command(restart || both ? 0x12 : 0x11); /* retry or competing restart */
++    assert(sys_i2c_reg[REG_POWER_ACK] == (restart ? 0x12 : 0x11));
+     assert(!prepared && tick == start);
+     sys_service_power();
+@@ -235,4 +244,18 @@
+         sys_check_shutdown();
+         assert(!prepared && sys_i2c_reg[REG_POWER_BOOT] == 3);
++        assert(sys_i2c_reg[REG_POWER_ACK] == 0);
++        assert(sys_i2c_reg[REG_OFF_MAH] + 256*sys_i2c_reg[REG_OFF_MAH+1] == 1756);
++        bat_capacity_current = 1700;
++        bat_voltage = 3960;
++        bat_current = -18;
++        bat_soc = 72;
++        sys_capture_wake();
++        bat_current = -440;
++        sys_capture_wake();
++        assert(sys_i2c_reg[REG_POWER_BOOT] == 11);
++        assert(sys_i2c_reg[REG_WAKE_MAH] + 256*sys_i2c_reg[REG_WAKE_MAH+1] == 1700);
++        assert(sys_i2c_reg[REG_WAKE_MA] == 238 && sys_i2c_reg[REG_WAKE_MA+1] == 255);
++        assert(sys_i2c_reg[REG_WAKE_MV] + 256*sys_i2c_reg[REG_WAKE_MV+1] == 3960);
++        assert(sys_i2c_reg[REG_WAKE_SOC] == 72);
+         sys_turnon_power();
+         assert(!mock_word && erases == 1 && !unlocked);
