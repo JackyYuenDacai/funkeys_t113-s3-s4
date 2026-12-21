@@ -402,6 +402,10 @@ static void dispatch_pad(int fd, struct gamepad *pad, struct input_event e)
 {
     unsigned before = pad_held(pad);
     if (fd == pmhid_fd && e.type == EV_KEY) {
+        if (pad_power_pressed(pad, &e)) {
+            if (wb_sleeping()) wb_shortcut('I'); /* Wake without forwarding a button. */
+            return;
+        }
         if (e.code == BTN_TRIGGER) e.code = BTN_A;
         if (e.code == BTN_THUMB) e.code = BTN_B;
     }

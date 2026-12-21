@@ -40,7 +40,9 @@ Tap **Power** at the bottom of Home, or open **Settings → Power** or
 **System Menu → Power** in Startup. **Screen sleep** paints the OLED black
 and pauses launcher refreshes. Both manual and idle sleep turn off Wi-Fi
 and Bluetooth. Linux keeps running. Tap the screen or press an onboard
-button to wake. A disconnected Bluetooth controller cannot wake Startup.
+button to wake. A short press of the onboard Power button also wakes
+Startup without selecting an action. A disconnected Bluetooth controller
+cannot wake Startup.
 The display and controls resume without waiting for the radios. Startup
 restores only radios that were on, in parallel, and immediately retries
 eligible Bluetooth auto-connect devices. Some controllers require a press
@@ -55,8 +57,10 @@ In **Settings → Power**, tap **Idle auto sleep** or select it and press A.
 Each press cycles through Off (default), 30 seconds, 1, 2, 5, 10 and
 30 minutes. The timer blanks the screen while Startup is idle. A tap or
 button press wakes the previous page without activating a control.
-Games, browser sessions, music playback, connection screens and busy
-file tools are exempt. An established Wi-Fi SSH session on port 2222 also
+Games, browser sessions, music playback, connection screens, busy file
+tools and active CAN or serial captures are exempt. This includes a quiet
+bus waiting for a trigger. Pausing or disconnecting the monitor lets the
+idle timer run again. An established Wi-Fi SSH session on port 2222 also
 postpones idle sleep. A listening SSH server alone does not.
 
 The console login starts `t113boy-session` under `setsid` with standard
@@ -315,7 +319,9 @@ keyboard still uses a US English layout.
 
 1. Close the game, open **Utilities → Save manager** and choose **Create
    verified backup**. Startup copies recognized saves and states, including
-   DraStic `.dsv` and `.dss` files, into `/mnt/Save backups`. It reads back
+   DraStic `.dsv` and `.dss` files and the optional N64 port's
+   `FunKey/.miyoo64/Kirby64/data/eeprom.bin`, into `/mnt/Save backups`.
+   Other `.bin` files are excluded. Startup reads back
    the files and checks SHA-256 before publishing the snapshot. Keep the
    card inserted. Allow room for copies on the same SD card.
 2. Select a Session or Undo snapshot. Startup checks the manifest and all
@@ -355,6 +361,18 @@ core has saved states for that game, **Continue** loads its automatic
 checkpoint or, if absent, its newest manual state. **Browse saves** lists
 the checkpoint and individual slots. **Start new game** skips loading a
 state and keeps in-game saves. Games without matching states show **Play**.
+
+New PicoArch checkpoints use a `rom-…` folder under the core's save
+directory. Its name depends on the full ROM path, including the system,
+subfolders and extension. Moving or renaming the ROM changes this folder.
+Older, flat `.stN` slots remain usable when just one compatible ROM matches
+the name. If multiple ROMs match or a scan is incomplete, Startup warns
+you and leaves those slots untouched. PicoArch writes separate checkpoints
+for each ROM. In-game SRAM and RTC file locations are unchanged.
+
+When building from an existing Buildroot output tree, clean the PicoArch
+package first so patch `0025` applies. Rebuild both PicoArch and Startup
+before installing the update.
 
 On the T113, **Hardware scaling** is enabled by default. In **Scaled**
 mode the display engine enlarges supported native game frames to fit the

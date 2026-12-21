@@ -44,8 +44,11 @@ static int order(const void *a, const void *b)
     return g_ascii_strcasecmp(left->path, right->path);
 }
 
-static bool is_save(const char *name)
+static bool is_save(const char *path, const char *name)
 {
+    /* This port stores its EEPROM alongside other data. A blanket .bin
+     * rule would also allow ROMs and firmware to be restored. */
+    if (!g_ascii_strcasecmp(path, "FunKey/.miyoo64/Kirby64/data/eeprom.bin")) return true;
     const char *ext = strrchr(name, '.');
     if (!ext || ext == name) return false;
     static const char *const types[] = {".sav",".srm",".mcd",".mcr",".rtc",".dsv",".dss",
@@ -77,7 +80,7 @@ static bool valid_path(const char *path)
         char *slash = strchr(part, '/');
         if (slash) *slash = 0;
         if (!component(part) || (!depth && !g_ascii_strcasecmp(part, BACKUPS))) return false;
-        if (!slash) return is_save(part);
+        if (!slash) return is_save(path, part);
         part = slash + 1;
     }
     return false;
@@ -340,10 +343,12 @@ static int collect(int parent, const char *rel, int depth, struct save_list *fil
                        !g_ascii_strcasecmp(name, "System Volume Information"))) continue;
         struct stat st;
         if (fstatat(parent, name, &st, AT_SYMLINK_NOFOLLOW)) { rc = -errno; break; }
-        if (!S_ISDIR(st.st_mode) && !(S_ISREG(st.st_mode) && is_save(name))) continue;
+        if (!S_ISDIR(st.st_mode) && !S_ISREG(st.st_mode)) continue;
         char path[SAVE_PATH];
         int n = snprintf(path, sizeof(path), "%s%s%s", rel, depth ? "/" : "", name);
-        if (n < 0 || n >= SAVE_PATH || !component(name)) { rc = -EINVAL; break; }
+        if (n < 0) { rc = -EINVAL; break; }
+        if (S_ISREG(st.st_mode) && !is_save(path, name)) continue;
+        if (n >= SAVE_PATH || !component(name)) { rc = -EINVAL; break; }
         if (S_ISDIR(st.st_mode)) {
             if (depth == MAX_DEPTH) { rc = -E2BIG; break; }
             int next = child(parent, name, false);

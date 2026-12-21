@@ -172,6 +172,10 @@ static void power_menu(void)
     assert(wb_sleeping());
     press(WB_A);
     assert(!wb_sleeping());
+    press(WB_A);
+    assert(wb_sleeping());
+    wb_shortcut('I'); /* Onboard power wakes without confirming a power action. */
+    assert(!wb_sleeping() && !restarts && !shutdowns);
     for (int i = 1; i <= 2; ++i) {
         wb_tap(192+i*348, 490);
         wb_tap(192+i*348, 490);
@@ -401,6 +405,10 @@ int main(void)
     wb_tap(800,420); /* Wake without opening Utilities. */
     assert(simulated_power(BLUETOOTH, STATUS, false));
     assert(simulated_power(WIFI, STATUS, false));
+    assert(!wb_sleeping() && render_tile_at(820,420)==HOME_UTILITIES);
+    lv_tick_inc(31000); wb_tick();
+    assert(wb_sleeping());
+    wb_shortcut('I');
     assert(!wb_sleeping() && render_tile_at(820,420)==HOME_UTILITIES);
     wb_shortcut('S');
     wb_tap(200,838);

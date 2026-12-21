@@ -1,0 +1,55 @@
+Use the same ROM-specific checkpoint locations as Startup. Keep the existing
+SRAM, RTC and core configuration locations unchanged.
+
+--- a/Makefile
++++ b/Makefile
+@@ -200,2 +200,3 @@
+ CFLAGS += -MMD -MP
++SOURCES += catalog.c rom_scan.c
+ DEPS=$(SOURCES:.c=.d)
+--- a/core.c
++++ b/core.c
+@@ -9,2 +9,3 @@
+ #include <unistd.h>
++#include "checkpoint_path.h"
+ #include "cheat.h"
+@@ -33,2 +34,3 @@
+ static char save_dir[MAX_PATH];
++static char state_prefix[MAX_PATH];
+ static char system_dir[MAX_PATH];
+@@ -196,6 +198,3 @@
+ void state_file_name(char *name, size_t size, int slot) {
+-	char extension[6] = {0};
+-
+-	snprintf(extension, 6, ".st%d", slot);
+-	content_based_name(content, name, MAX_PATH, save_dir, NULL, extension);
++	snprintf(name, size, "%s.st%d", state_prefix, slot);
+ }
+@@ -787,6 +786,18 @@
+ int core_load_content(struct content *content) {
+-	struct retro_game_info game_info = {};
+-	struct retro_system_av_info av_info = {};
+-	int ret = -1;
+-	char cheats_path[MAX_PATH] = {0};
++	struct retro_game_info game_info = {};
++	struct retro_system_av_info av_info = {};
++	int ret = -1;
++	char cheats_path[MAX_PATH] = {0}, resolved[PATH_MAX];
++
++	/* Share the launcher's slot namespace for all manual saves, autosaves,
++	 * previews and Instant Play. Never fall back to a shared name on error. */
++	const char *rom = realpath(content->path, resolved) ? resolved : content->path;
++	int location = checkpoint_prefix(state_prefix, sizeof(state_prefix), "", save_dir,
++	                                 core_name, rom, true);
++	if (location < 0) {
++		PA_ERROR("Cannot prepare checkpoint directory\n");
++		goto finish;
++	}
++	if (location == CHECKPOINT_READ_ONLY)
++		PA_WARN("Checkpoint directory unavailable, cannot save slots\n");
+
+@@ -830,3 +841,3 @@
+ #ifdef MMENU
+-	content_based_name(content, save_template_path, MAX_PATH, save_dir, NULL, ".st%i");
++	snprintf(save_template_path, MAX_PATH, "%s.st%%i", state_prefix);
+ #endif

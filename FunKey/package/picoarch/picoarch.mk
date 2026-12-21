@@ -25,6 +25,7 @@ PICOARCH_LIBS += -lc -ldl -lgcc -lm -lSDL -lasound -lpng -lz -Wl,--gc-sections -
 
 define PICOARCH_BUILD_CMDS
 	$(INSTALL) -m 0644 $(BR2_EXTERNAL_FUNKEY_PATH)/package/workbench/src/gamepad.h $(@D)/gamepad.h
+	$(INSTALL) -m 0644 $(addprefix $(BR2_EXTERNAL_FUNKEY_PATH)/package/workbench/src/,checkpoint_path.h catalog.c catalog.h rom_scan.c rom_scan.h) $(@D)/
 	$(INSTALL) -m 0644 $(PICOARCH_PKGDIR)/t113_pad.h $(@D)/t113_pad.h
 	$(INSTALL) -m 0644 $(BR2_EXTERNAL_FUNKEY_PATH)/package/workbench/src/t113_crop.h $(@D)/
 	$(INSTALL) -m 0644 $(PICOARCH_PKGDIR)/t113_de.h $(PICOARCH_PKGDIR)/t113_geometry.h $(@D)/

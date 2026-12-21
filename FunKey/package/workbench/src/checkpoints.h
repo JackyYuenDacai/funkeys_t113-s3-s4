@@ -1,5 +1,6 @@
 #ifndef WB_CHECKPOINTS_H
 #define WB_CHECKPOINTS_H
+#include "checkpoint_path.h"
 #include <stdio.h>
 #include <string.h>
 #include <sys/stat.h>
@@ -7,33 +8,32 @@
 
 struct checkpoint { int slot; time_t modified; };
 
-/* PicoArch names states after the basename without its final extension.
- * Probe only numbered states, never battery RAM, preview images or backups. */
-static int checkpoints(const char *home, const char *core, const char *rom,
-                       struct checkpoint out[100])
+/* Probe only numbered states, never battery RAM, preview images or backups. */
+static int checkpoints(const char *root, const char *core, const char *rom,
+                       struct checkpoint out[100], bool *ambiguous)
 {
-    if (!core || !rom || !home) return 0;
-    const char *name = strrchr(rom, '/');
-    name = name ? name + 1 : rom;
-    const char *dot = strrchr(name, '.');
-    int len = dot ? (int)(dot - name) : (int)strlen(name);
+    if (!core || !rom || !root) return 0;
     const char *id = strrchr(core, '/');
     id = id ? id + 1 : core;
     const char *end = strstr(id, "_libretro.so");
-    if (!end || end == id || strcmp(end, "_libretro.so") || len < 1) return 0;
-    int n = (int)(end - id);
-    char dir[1024], file[1536];
+    char key[128], dir[1024], prefix[1536], file[1552];
+    if (!end || end == id || strcmp(end, "_libretro.so") || (size_t)(end-id) >= sizeof(key))
+        return 0;
+    snprintf(key, sizeof(key), "%.*s", (int)(end - id), id);
     struct stat st;
-    int size = snprintf(dir, sizeof(dir), "%s/.picoarch-%.*s", home, n, id);
+    int size = snprintf(dir, sizeof(dir), "%s/mnt/FunKey/.picoarch-%s/", root, key);
     if (size < 0 || size >= (int)sizeof(dir)) return 0;
     if (stat(dir, &st) || !S_ISDIR(st.st_mode)) {
-        size = snprintf(dir, sizeof(dir), "%s/.picoarch/data/%.*s", home, n, id);
+        size = snprintf(dir, sizeof(dir), "%s/mnt/FunKey/.picoarch/data/%s/", root, key);
         if (size < 0 || size >= (int)sizeof(dir) || stat(dir, &st) || !S_ISDIR(st.st_mode))
             return 0;
     }
+    int mode = checkpoint_prefix(prefix, sizeof(prefix), root, dir, key, rom, false);
+    *ambiguous = mode == CHECKPOINT_AMBIGUOUS;
+    if (mode < 0 || mode == CHECKPOINT_EMPTY || *ambiguous) return 0;
     int count = 0;
     for (int slot = 99; slot >= 0; slot--) {
-        size = snprintf(file, sizeof(file), "%s/%.*s.st%d", dir, len, name, slot);
+        size = snprintf(file, sizeof(file), "%s.st%d", prefix, slot);
         if (size < 0 || size >= (int)sizeof(file) || stat(file, &st) ||
             !S_ISREG(st.st_mode) || st.st_size <= 0) continue;
         int i = count++;

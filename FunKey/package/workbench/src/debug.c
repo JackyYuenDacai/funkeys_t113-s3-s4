@@ -158,6 +158,11 @@ static void advance(int count, int capacity)
         d.used = capacity;
 }
 
+bool debug_capturing(void)
+{
+    return d.connected && !d.paused;
+}
+
 bool debug_tick(void)
 {
     if (!d.connected)

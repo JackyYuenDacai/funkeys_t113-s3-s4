@@ -17,6 +17,8 @@
 #define STATES "Nintendo DS/states"
 #define GAME STATES "/Game 00.dss"
 #define LIVE CARD "/" GAME
+#define PORT_DATA "FunKey/.miyoo64/Kirby64/data"
+#define EEPROM PORT_DATA "/eeprom.bin"
 
 static void put(const char *path, const void *bytes, size_t n)
 {
@@ -48,6 +50,48 @@ static void rejected(const char *session)
     save_free(&files);
 }
 
+static void check_eeprom(const char *session, const struct save_list *files)
+{
+    char undo[SAVE_NAME], redo[SAVE_NAME];
+    const struct save_entry *eeprom = find(files, EEPROM);
+    assert(eeprom && eeprom->bytes == 4);
+    assert(!find(files, "eeprom.bin") && !find(files, PORT_DATA "/rom.bin"));
+    g_autofree char *copy = g_build_filename(BACKUPS, session, EEPROM, NULL);
+    expect(copy, "old\0", 4);
+    put(CARD "/" EEPROM, "new\0", 4);
+    put(copy, "bad\0", 4);
+    rejected(session);
+    assert(save_restore(CARD, session, eeprom, undo) < 0);
+    expect(CARD "/" EEPROM, "new\0", 4);
+    put(copy, "old\0", 4);
+    assert(!save_restore(CARD, session, eeprom, undo) && *undo);
+    expect(CARD "/" EEPROM, "old\0", 4);
+    struct save_list previous = {0};
+    assert(!save_verify(CARD, undo, &previous) && previous.count == 1);
+    assert(!save_restore(CARD, undo, find(&previous, EEPROM), redo) && *redo);
+    expect(CARD "/" EEPROM, "new\0", 4);
+    save_free(&previous);
+}
+
+/* Supply correct file and manifest digests for a path forged on the USB
+ * host, so this checks path validation independently of SHA. */
+static void reject_path(const char *session, char *path)
+{
+    char undo[SAVE_NAME];
+    g_autofree char *copy = g_build_filename(BACKUPS, session, path, NULL);
+    put(copy, "data", 4);
+    g_autofree char *hash = g_compute_checksum_for_string(G_CHECKSUM_SHA256, "data", 4);
+    g_autofree char *line = g_strdup_printf("%s  %s\n", hash, path);
+    g_autofree char *sum = g_compute_checksum_for_string(G_CHECKSUM_SHA256, line, -1);
+    g_autofree char *body = g_strdup_printf("%s# %s\n", line, sum);
+    g_autofree char *manifest = g_build_filename(BACKUPS, session, "checksums.sha256", NULL);
+    put(manifest, body, strlen(body));
+    rejected(session);
+    struct save_entry forged = {.path = path, .bytes = 4};
+    strcpy(forged.digest, hash);
+    assert(save_restore(CARD, session, &forged, undo) < 0);
+}
+
 static void check_paths(const char *session, const struct save_entry *game)
 {
     char undo[SAVE_NAME];
@@ -66,21 +110,12 @@ static void check_paths(const char *session, const struct save_entry *game)
     assert(!unlink(CARD "/" STATES));
     assert(!rename(CARD "/original", CARD "/" STATES));
 
-    /* A manifest can be rewritten on the USB host. Supply correct file and
-     * manifest digests so this checks path validation independently of SHA. */
-    const char *escape = "../escape.sav";
+    reject_path(session, "eeprom.bin");
+    expect(CARD "/eeprom.bin", "unrelated", 9);
+    reject_path(session, PORT_DATA "/rom.bin");
+    expect(CARD "/" PORT_DATA "/rom.bin", "rom", 3);
     put("escape.sav", "keep", 4);
-    put(BACKUPS "/escape.sav", "data", 4);
-    g_autofree char *hash = g_compute_checksum_for_string(G_CHECKSUM_SHA256, "data", 4);
-    g_autofree char *line = g_strdup_printf("%s  %s\n", hash, escape);
-    g_autofree char *sum = g_compute_checksum_for_string(G_CHECKSUM_SHA256, line, -1);
-    g_autofree char *body = g_strdup_printf("%s# %s\n", line, sum);
-    g_autofree char *manifest = g_build_filename(BACKUPS, session, "checksums.sha256", NULL);
-    put(manifest, body, strlen(body));
-    rejected(session);
-    struct save_entry forged = {.path = "../escape.sav", .bytes = 4};
-    strcpy(forged.digest, hash);
-    assert(save_restore(CARD, session, &forged, undo) < 0);
+    reject_path(session, "../escape.sav");
     expect("escape.sav", "keep", 4);
 }
 
@@ -113,14 +148,19 @@ int main(void)
     }
     put(CARD "/Game.nds", "rom", 3);
     put(CARD "/Game.dss.tmp", "tmp", 3);
+    assert(!g_mkdir_with_parents(CARD "/" PORT_DATA, 0700));
+    put(CARD "/" EEPROM, "old\0", 4);
+    put(CARD "/eeprom.bin", "unrelated", 9);
+    put(CARD "/" PORT_DATA "/rom.bin", "rom", 3);
     assert(!symlink("Game.sav", CARD "/alias.sav") && !symlink(".", CARD "/loop"));
-    int count = 1 + G_N_ELEMENTS(names);
+    int count = 2 + G_N_ELEMENTS(names);
     assert(save_create(CARD, first) == count);
     assert(save_create(CARD, second) == count && strcmp(first, second));
     assert(!save_sessions(CARD, &sessions) && sessions.count == 2);
     assert(find(&sessions, first) && find(&sessions, second));
     save_free(&sessions);
     assert(!save_verify(CARD, first, &files) && files.count == count);
+    check_eeprom(first, &files);
     for (size_t i = 0; i < G_N_ELEMENTS(names); i++) assert(find(&files, names[i]));
     const struct save_entry *game = find(&files, GAME);
     assert(game && game->bytes == sizeof(state));

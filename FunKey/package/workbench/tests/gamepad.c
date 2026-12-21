@@ -47,7 +47,16 @@ int main(void)
     check(EV_KEY, BTN_SOUTH, 1, 1u << PAD_A);
     check(EV_KEY, BTN_EAST, 1, (1u << PAD_A) | (1u << PAD_B));
     check(EV_KEY, BTN_SOUTH, 0, 1u << PAD_B);
+    struct input_event power = {.type = EV_KEY, .code = KEY_POWER, .value = 1};
+    assert(pad_power_pressed(&pad, &power));
+    check(EV_KEY, KEY_POWER, 1, 1u << PAD_B);
+    power.value = 2;
+    assert(!pad_power_pressed(&pad, &power));
+    power.value = 0;
+    assert(!pad_power_pressed(&pad, &power));
     check(EV_SYN, SYN_DROPPED, 0, 0);
+    power.value = 1;
+    assert(!pad_power_pressed(&pad, &power));
     check(EV_KEY, BTN_START, 1, 0);
     check(EV_SYN, SYN_REPORT, 0, 0);
     check(EV_KEY, BTN_MODE, 1, 1u << PAD_MENU);

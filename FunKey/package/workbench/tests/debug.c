@@ -125,18 +125,20 @@ static void keys(const char *seq)
 int main(void)
 {
     debug_enter(PAGE_CAN);
+    assert(!debug_capturing());
     keys("AA");
     assert(!link_up); /* default confirmation cancels */
     keys("A");
     debug_tap_row(5);
     assert(!link_up); /* touching the confirm row only selects it */
     keys("A");
-    assert(link_up);
+    assert(link_up && debug_capturing());
     pending = 257;
     assert(debug_tick() && pending == 1);
     assert(debug_tick());
     keys("A");
     pending = 10;
+    assert(!debug_capturing());
     assert(!debug_tick() && pending == 0);
     keys("UA");
     assert(strstr(v.lines[1], "34:56.789 1FFFFFFF 01 02 03 04 05 06 07 08"));
@@ -153,8 +155,10 @@ int main(void)
     tick += 1500;
     assert(debug_tick()); /* An idle bus still updates its rates. */
     keys("AA"); /* Choose the captured ID and arm a trigger. */
+    assert(debug_capturing());
     pending = 4;
     assert(debug_tick() && !pending);
+    assert(!debug_capturing());
     keys("");
     assert(strstr(v.lines[9], "Triggered"));
     pending = 2;
@@ -166,7 +170,7 @@ int main(void)
     keys("UULDDA");
     assert(!opened && strstr(v.lines[9], "Console"));
     keys("UURDDA");
-    assert(opened);
+    assert(opened && debug_capturing());
     pending = 9000;
     while (pending)
         assert(debug_tick());
@@ -195,6 +199,7 @@ int main(void)
     assert(!strcmp(v.title, "Byte inspector"));
     keys("BB");
     debug_tap_row(6);
+    assert(debug_capturing()); /* Serial timeline keeps receiving. */
     keys("");
     assert(!strcmp(v.title, "Serial timeline") && strstr(v.lines[8], "TX"));
     keys("BB");
@@ -202,7 +207,7 @@ int main(void)
     assert(!strcmp(log_type, "serial-csv") && strstr((char *)log_bytes, "25,TX,41 54 0D 0A"));
     keys("B");
     unplug = true;
-    assert(debug_tick() && !opened);
+    assert(debug_tick() && !opened && !debug_capturing());
     keys("");
     assert(strstr(v.lines[9], "Unplugged"));
     keys("A");
