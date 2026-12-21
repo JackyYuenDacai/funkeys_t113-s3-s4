@@ -132,6 +132,20 @@ bool wb_rom_matches(int system, const char *filename)
     return false;
 }
 
+bool wb_core_matches(int system, const char *core, const char *filename)
+{
+    int platform = wb_rom_platform(system, filename);
+    /* PS1 can contain DS titles on older cards, so scan it for both. */
+    bool include_ds = !filename && system == PS1;
+    for (int i = 0; i < COUNT(choices); ++i) {
+        const struct choice *c = &choices[i];
+        if (c->platform != platform && !(include_ds && c->platform == NDS)) continue;
+        if (c->emu.core && !strcmp(c->emu.id + strlen("lr-"), core) &&
+            (!filename || extension(filename, c->extensions))) return true;
+    }
+    return false;
+}
+
 static bool installed(const char *root, const char *file, bool executable)
 {
     char path[4096];

@@ -40,6 +40,12 @@ static inline unsigned pad_held(const struct gamepad *pad)
     return pad->keys | pad->hat | pad->stick;
 }
 
+/* Power is a wake event, never a remappable or repeating pad button. */
+static inline bool pad_power_pressed(const struct gamepad *pad, const struct input_event *ev)
+{
+    return !pad->dropped && ev->type == EV_KEY && ev->code == KEY_POWER && ev->value == 1;
+}
+
 /* Startup calibrates normalized values while the emulators retain the
  * original linear range. Use 64-bit intermediates for signed evdev axes. */
 static inline int pad_normalize(const struct input_absinfo *a, int value)

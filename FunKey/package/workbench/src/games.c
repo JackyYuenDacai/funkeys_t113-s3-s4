@@ -33,7 +33,7 @@ static struct {
     int matches, saves;
     struct checkpoint states[100];
     char rom[ROM_PATH_MAX], query[25], edit[25], message[80];
-    bool pending, temporary, resume, recent_shortcut;
+    bool pending, temporary, resume, recent_shortcut, ambiguous;
 } g;
 
 static const char *leaf(const char *s)
@@ -192,11 +192,13 @@ static void load_choices(const char *path, const char *preferred)
 static void find_saves(void)
 {
     g.saves = 0;
+    g.ambiguous = false;
     g.pos[SAVES] = 0;
     if (g.choices && !g.resume && g.emus[g.emu].available) {
+        char rom[ROM_PATH_MAX + 256];
+        SET(rom, "%s/%s", system_info()->dir, g.rom);
         g.emus[g.emu].checkpoint = 0;
-        g.saves = checkpoints(ROOT "/mnt/FunKey", g.emus[g.emu].core,
-                              g.rom, g.states);
+        g.saves = checkpoints(ROOT, g.emus[g.emu].core, rom, g.states, &g.ambiguous);
     }
 }
 
@@ -517,6 +519,8 @@ static void details_view(struct view *v)
         card(v, 2, GI_REFRESH, "Start new game", "Boot the ROM and keep in-game saves", "");
     } else if (g.resume)
         card(v, 0, GI_PLAY, "Resume pending session", "Finish Instant Play before starting a different ROM", "");
+    else if (g.ambiguous)
+        card(v, 0, GI_WARN, "Play", "Shared checkpoint skipped. New slots are separate.", "");
     else if (ready())
         card(v, 0, GI_PLAY, g.pending ? "Starting..." : "Play", e->name, g.platform->id);
     else

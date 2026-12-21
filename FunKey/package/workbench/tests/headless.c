@@ -31,7 +31,26 @@ const char *wb_request_power(bool restart)
 static lv_color_t strip[1080 * 32];
 
 #ifdef __linux__
+#include <linux/fb.h>
+#include <sys/ioctl.h>
+static unsigned scanout, pan_count, fail_count;
+static bool ignore_pan;
+
+static int test_ioctl(int fd, unsigned long req, struct fb_var_screeninfo *v)
+{
+    assert(fd == 42);
+    if (req == FBIOGET_VSCREENINFO) {
+        *v = (struct fb_var_screeninfo){.yoffset=scanout};
+        return 0;
+    }
+    assert(req == FBIOPAN_DISPLAY && !v->xoffset && !v->yoffset);
+    if (++pan_count <= fail_count) return -1;
+    if (!ignore_pan) scanout = v->yoffset;
+    return 0;
+}
+#define ioctl test_ioctl
 #include "present.h"
+#undef ioctl
 static struct presentation pages;
 static lv_color_t canvas[1240][1080], panel[2][1240][1084];
 static int front;
@@ -63,8 +82,34 @@ static void test_pages(void)
                                    .yres_virtual=2480, .yoffset=1240};
     struct fb_fix_screeninfo f = {.line_length=2168, .smem_len=sizeof panel, .ypanstep=1};
     assert(two_pages(&v, &f));
+    /* Rendering has already fallen back to the visible second page. */
+    present_begin(&pages, false);
+    memset(panel, 0xaa, sizeof panel);
+    scanout = v.yoffset;
+    fail_count = 1;
+    assert(present_handoff(42, &v, &f, (uint8_t *)panel, canvas[0]));
+    assert(!scanout && pan_count == 2 && !pages.flip);
+    for (int y = 0; y < 1240; ++y) {
+        assert(!memcmp(panel[0][y], canvas[y], sizeof canvas[y]));
+        assert(panel[0][y][1080].full == 0xaaaa && panel[1][y][0].full == 0xaaaa);
+    }
+    scanout = v.yoffset;
+    pan_count = 0;
+    fail_count = 2;
+    assert(!present_handoff(42, &v, &f, (uint8_t *)panel, canvas[0]));
+    assert(pan_count == 2 && scanout == v.yoffset);
+    /* A driver reporting success without changing pages is also unsafe. */
+    ignore_pan = true;
+    assert(!present_handoff(42, &v, &f, (uint8_t *)panel, canvas[0]));
+    ignore_pan = false;
+    v.yoffset = 0;
+    assert(present_handoff(42, &v, &f, (uint8_t *)panel, canvas[0]));
+    assert(!scanout && pan_count == 5);
+    assert(present_handoff(42, &v, &f, (uint8_t *)panel, canvas[0]) && pan_count == 5);
+    v.yoffset = 1240;
     f.smem_len--;
     assert(!two_pages(&v, &f));
+    assert(present_handoff(42, &v, &f, (uint8_t *)panel, canvas[0]) && pan_count == 5);
     f.smem_len++;
     v.yoffset=1;
     assert(!two_pages(&v, &f));
@@ -218,6 +263,10 @@ static void power_menu(void)
     assert(wb_sleeping());
     press(WB_A);
     assert(!wb_sleeping());
+    press(WB_A);
+    assert(wb_sleeping());
+    wb_shortcut('I'); /* Onboard power wakes without confirming a power action. */
+    assert(!wb_sleeping() && !restarts && !shutdowns);
     for (int i = 1; i <= 2; ++i) {
         wb_tap(192+i*348, 490);
         wb_tap(192+i*348, 490);
@@ -455,6 +504,10 @@ int main(int argc, char **argv)
     wb_tap(800,420); /* Wake without opening Utilities. */
     assert(simulated_power(BLUETOOTH, STATUS, false));
     assert(simulated_power(WIFI, STATUS, false));
+    assert(!wb_sleeping() && render_tile_at(820,420)==HOME_UTILITIES);
+    lv_tick_inc(31000); wb_tick();
+    assert(wb_sleeping());
+    wb_shortcut('I');
     assert(!wb_sleeping() && render_tile_at(820,420)==HOME_UTILITIES);
     wb_shortcut('S');
     wb_tap(200,838);

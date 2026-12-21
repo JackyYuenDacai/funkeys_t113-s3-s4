@@ -919,10 +919,10 @@ void wb_tap(int x, int y)
 void wb_tick(void)
 {
     if (wb_sleeping() || state.powering_down) return;
-    /* Suspend the timer during transfers, pairing, music, busy tools and
-     * game overlays. Blank only the view, preserving page and focus. */
+    /* A quiet monitor may still be waiting for its first frame or a trigger.
+     * Keep polling even when a monitor submenu obscures the live view. */
     if (state.overlay || state.page == PAGE_CONNECTIONS || (state.page == PAGE_UTILITY && utility_busy()) ||
-        state.confirm_power || state.done || wb_play_pending()) {
+        (debug_page() && debug_capturing()) || state.confirm_power || state.done || wb_play_pending()) {
         state.last_input = lv_tick_get();
     } else if (state.timeout && lv_tick_elaps(state.last_input) >= idle_seconds[state.timeout]*1000u) {
         if (connections_in_use()) {

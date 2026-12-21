@@ -85,6 +85,7 @@ uint32_t wb_millis(void);
 void debug_leave(void);
 void debug_key(enum key key);
 void debug_tap_row(int row);
+bool debug_capturing(void);
 bool debug_tick(void);
 void debug_view(struct view *v);
 

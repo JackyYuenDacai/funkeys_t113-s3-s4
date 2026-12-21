@@ -59,9 +59,37 @@ static void tap(int x, int y)
     lv_refr_now(NULL);
 }
 
+/* Both ports must keep receiving beyond the idle limit. A paused monitor
+ * may sleep, and the first press must wake it without resuming capture. */
+static bool check_capture(void)
+{
+    struct view v = {0};
+    lv_tick_inc(31000);
+    wb_tick();
+    debug_view(&v);
+    if (wb_sleeping() || strncmp(v.lines[9], "RX ", 3)) return false;
+    char before[WB_COLS];
+    strcpy(before, v.lines[9]);
+    lv_tick_inc(1000);
+    wb_tick();
+    debug_view(&v);
+    if (!strcmp(before, v.lines[9])) return false;
+    step(WB_A);
+    lv_tick_inc(31000);
+    wb_tick();
+    if (!wb_sleeping()) return false;
+    step(WB_A);
+    if (wb_sleeping() || debug_capturing()) return false;
+    step(WB_A);
+    return debug_capturing();
+}
+
 static int check_tools(void)
 {
     struct view v = {0};
+    wb_shortcut('P');
+    tap(420, 1010); /* Enable 30-second idle sleep. */
+    step(WB_B);
     tap(980, 65); /* Battery shortcut from Home */
     step(WB_RIGHT);
     step(WB_RIGHT);
@@ -71,13 +99,13 @@ static int check_tools(void)
     if (battery_level() != 78 || battery_low()) return 21;
     step(WB_B);
     tap(780, 740); /* Settings */
-    tap(780, 751); /* Controllers */
+    tap(780, 849); /* Controllers */
     tap(170, 303+5*86); /* Calibration */
     controller_view(&v);
     if (!strstr(v.title, "Calibrate")) return 22;
     step(WB_B); step(WB_B); step(WB_B);
     tap(755, 420); /* Utilities */
-    tap(170, 370); /* Save manager */
+    tap(170, 510); /* Save manager */
     tap(170, 303);
     v = (struct view){0};
     utility_view(&v);
@@ -89,7 +117,9 @@ static int check_tools(void)
     step(WB_B); step(WB_B); step(WB_B);
     tap(180, 740); /* Toolbox */
     tap(180, 505); /* Serial */
-    step(WB_A); step(WB_B);
+    step(WB_A);
+    if (!check_capture()) return 30;
+    step(WB_B);
     tap(160, 303+6*86); /* Timeline */
     v = (struct view){0};
     debug_view(&v);
@@ -99,7 +129,9 @@ static int check_tools(void)
     tap(160, 303+9*86); /* Disconnect */
     step(WB_B);
     tap(210, 340); /* CAN */
-    step(WB_A); step(WB_B);
+    step(WB_A);
+    if (!check_capture()) return 31;
+    step(WB_B);
     tap(160, 303+4*86); /* CAN activity */
     v = (struct view){0};
     debug_view(&v);
@@ -136,7 +168,7 @@ int pc_self_test(void)
     int tools = check_tools();
     if (tools) return tools;
     step(WB_A); step(WB_A); /* CAN setup and simulated capture */
-    step(WB_B); tap(210, 1000); /* Logs */
+    step(WB_B); tap(210, 905); /* Save CAN log */
     char logs[2][WB_COLS];
     if (wb_logs(logs, 2) != 2 || !strstr(logs[0], "can.txt")) return 3;
     step(WB_DOWN); step(WB_A); step(WB_B);

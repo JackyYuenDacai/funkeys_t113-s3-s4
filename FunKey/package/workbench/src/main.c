@@ -154,13 +154,13 @@ static void flush(lv_disp_drv_t *driver, const lv_area_t *area, lv_color_t *src)
 }
 
 /* SDL and several other launch targets start writing at offset zero. */
-static void handoff(void)
+static bool handoff(void)
 {
-    if (pages.flip && mode.yoffset) {
-        const lv_area_t full = {0, 0, PANEL_W - 1, PANEL_H - 1};
-        damage_add(&pages.dirty, &full);
-        present();
+    if (!present_handoff(display_fd, &mode, &fix, mapping, pixels)) {
+        fprintf(stderr, "Startup: cannot confirm framebuffer page zero, cancelling launch\n");
+        return false;
     }
+    return true;
 }
 
 static bool has(const unsigned char *bits, unsigned code)
@@ -450,6 +450,10 @@ static void dispatch_pad(int fd, struct gamepad *pad, struct input_event e)
 {
     unsigned before = pad_held(pad);
     if (fd == pmhid_fd && e.type == EV_KEY) {
+        if (pad_power_pressed(pad, &e)) {
+            if (wb_sleeping()) wb_shortcut('I'); /* Wake without forwarding a button. */
+            return;
+        }
         if (e.code == BTN_TRIGGER) e.code = BTN_A;
         if (e.code == BTN_THUMB) e.code = BTN_B;
     }
@@ -696,7 +700,12 @@ int main(int argc, char **argv)
                     /* Drop stale input and the fb mapping before starting the
                      * emulator. SDL may pan or reconfigure fb0 while we wait. */
                     lv_refr_now(NULL);
-                    handoff();
+                    if (!handoff()) {
+                        /* Let t113boy-session reopen fb0 instead of starting
+                         * a game or browser on a hidden page. */
+                        result = EXIT_FAILURE;
+                        break;
+                    }
                     release_inputs(inputs, count);
                     munmap(mapping, fix.smem_len);
                     close(fd);
@@ -710,7 +719,7 @@ int main(int argc, char **argv)
                     result = run(inputs, &count);
                 }
                 if (result == EXIT_SUCCESS && wb_resume_requested()) result = 10; /* t113boy-session */
-                if (fd >= 0) handoff();
+                if (fd >= 0 && result != EXIT_FAILURE && !handoff()) result = EXIT_FAILURE;
                 wb_shutdown();
             }
             if (fd >= 0) {

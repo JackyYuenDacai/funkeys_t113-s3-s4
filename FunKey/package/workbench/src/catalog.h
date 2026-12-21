@@ -22,6 +22,9 @@ struct wb_emulator {
 /* System indices refer to wb_systems. Stable IDs are for preferences. */
 int wb_rom_platform(int system, const char *filename);
 bool wb_rom_matches(int system, const char *filename);
+/* Check the core's supported folders/formats without probing installed files.
+ * A NULL filename includes every format the system can host. */
+bool wb_core_matches(int system, const char *core, const char *filename);
 
 /* A NULL filename lists all choices for the system. Entries include missing
  * installations so the UI can explain what a game needs. All returned strings
