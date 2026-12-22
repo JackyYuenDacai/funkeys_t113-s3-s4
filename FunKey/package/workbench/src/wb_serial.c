@@ -141,8 +141,11 @@ void wb_serial_close(void)
 }
 
 /* On success the session takes ownership of fd. */
-static int configure(int fd, speed_t speed)
+static int configure(int fd, speed_t speed, char parity, unsigned stop_bits)
 {
+    if ((parity != 'N' && parity != 'E' && parity != 'O') ||
+        (stop_bits != 1 && stop_bits != 2))
+        return fail("Unsupported serial format");
     int exclusive = 0;
     if (flock(fd, LOCK_EX | LOCK_NB) || ioctl(fd, TIOCGEXCL, &exclusive))
         return fail(strerror(errno));
@@ -152,9 +155,19 @@ static int configure(int fd, speed_t speed)
 
     struct termios t = saved;
     cfmakeraw(&t);
-    t.c_iflag &= ~(IXOFF | IXANY);
-    t.c_cflag &= ~(CRTSCTS | CSTOPB | PARENB | CSIZE);
-    t.c_cflag |= CS8 | CREAD | CLOCAL;
+    t.c_iflag &= ~(IXOFF | IXANY | INPCK | IGNPAR);
+    tcflag_t mask = CRTSCTS | CSTOPB | PARENB | PARODD | CSIZE;
+#ifdef CMSPAR
+    mask |= CMSPAR;
+#endif
+    tcflag_t format = CS8;
+    if (stop_bits == 2) format |= CSTOPB;
+    if (parity != 'N') {
+        t.c_iflag |= INPCK;
+        format |= PARENB;
+        if (parity == 'O') format |= PARODD;
+    }
+    t.c_cflag = (t.c_cflag & ~mask) | format | CREAD | CLOCAL;
     t.c_cc[VMIN] = 1;
     t.c_cc[VTIME] = 0;
     if (cfsetispeed(&t, speed) || cfsetospeed(&t, speed) ||
@@ -164,16 +177,21 @@ static int configure(int fd, speed_t speed)
         return -1;
     }
     if (tcgetattr(fd, &t) || cfgetospeed(&t) != speed ||
-        (t.c_cflag & (CSIZE | PARENB | CSTOPB | CRTSCTS)) != CS8) {
+        (t.c_cflag & mask) != format) {
         tcsetattr(fd, TCSANOW, &saved);
         ioctl(fd, TIOCNXCL, NULL);
-        return fail("Port rejected 8N1 or baud");
+        return fail("Port rejected format or baud");
     }
     serial_fd = fd;
     return 0;
 }
 
 int wb_serial_open(const char *name, unsigned baud)
+{
+    return wb_serial_open_config(name, baud, 'N', 1);
+}
+
+int wb_serial_open_config(const char *name, unsigned baud, char parity, unsigned stop_bits)
 {
     if (serial_fd >= 0) return fail("Already connected");
     if (!port_name(name)) return fail("Invalid serial port");
@@ -191,7 +209,7 @@ int wb_serial_open(const char *name, unsigned baud)
         close(fd);
         return fail("Unknown serial device");
     }
-    if (configure(fd, speed) < 0) {
+    if (configure(fd, speed, parity, stop_bits) < 0) {
         close(fd);
         return -1;
     }

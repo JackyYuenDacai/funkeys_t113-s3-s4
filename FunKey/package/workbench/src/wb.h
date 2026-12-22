@@ -4,6 +4,7 @@
 #include <stdbool.h>
 #include <stdint.h>
 #include <stddef.h>
+#include "chart.h"
 
 enum key { WB_UP, WB_DOWN, WB_LEFT, WB_RIGHT, WB_A, WB_B, WB_START };
 enum page {
@@ -11,7 +12,8 @@ enum page {
     PAGE_LOGS, PAGE_TOOLS, PAGE_GAMES, PAGE_SETTINGS,
     PAGE_DISPLAY, PAGE_SYSTEM, PAGE_COLORS, PAGE_BUTTONS, PAGE_LOG_VIEW, PAGE_CONNECTIONS, PAGE_UTILITIES, PAGE_UTILITY,
     PAGE_GESTURES, PAGE_SOUNDS, PAGE_QUICK, PAGE_BATTERY, PAGE_CONTROLLER,
-    PAGE_POWER, PAGE_SLEEP, PAGE_APPEARANCE
+    PAGE_POWER, PAGE_SLEEP, PAGE_APPEARANCE,
+    PAGE_RECORDER, PAGE_DASHBOARD, PAGE_MODBUS, PAGE_USB_EXPLORER, PAGE_PLOTTER
 };
 
 enum home_tile { HOME_GAMES, HOME_UTILITIES, HOME_TOOLS, HOME_SETTINGS, HOME_RECENT, HOME_COUNT };
@@ -42,6 +44,7 @@ struct view {
     bool music, playing;
     int track;
     bool low_battery;
+    struct chart_data chart;
     uint64_t highlight[WB_ROWS]; /* One bit per fixed-width ASCII column. */
     const uint16_t *image;
     int width, height;

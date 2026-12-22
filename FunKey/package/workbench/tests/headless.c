@@ -30,6 +30,8 @@ const char *wb_request_power(bool restart)
 }
 static lv_color_t strip[1080 * 32];
 
+static void check_chart_pixels(const lv_area_t *a, const lv_color_t *p);
+
 #ifdef __linux__
 #include <linux/fb.h>
 #include <sys/ioctl.h>
@@ -63,6 +65,7 @@ static void page_flush(lv_disp_drv_t *drv, const lv_area_t *area, lv_color_t *p)
     pixels += lv_area_get_size(clip);
     damage_add(&pages.dirty, clip);
     if (lv_disp_flush_is_last(drv)) {
+        check_chart_pixels(area, p);
         struct damage copy;
         present_damage(&pages, &copy);
         front ^= 1;
@@ -121,6 +124,33 @@ static void test_pages(void)
 }
 #endif
 
+/* Compare incremental graph updates with a fresh full-screen draw. */
+static lv_color_t chart_pixels[660][968];
+static bool track_chart, compare_chart;
+
+static void check_chart_pixels(const lv_area_t *a, const lv_color_t *p)
+{
+    if (track_chart) {
+        /* Exclude the rounded corners over the animated wallpaper. */
+        lv_area_t panel = {56, 274, 1023, 933}, area;
+        if (_lv_area_intersect(&area, a, &panel)) {
+            size_t bytes = lv_area_get_width(&area) * sizeof(*p);
+            for (int y = area.y1; y <= area.y2; ++y) {
+                const lv_color_t *src = p + (y - a->y1) * lv_area_get_width(a) + area.x1 - a->x1;
+                lv_color_t *dst = &chart_pixels[y-panel.y1][area.x1-panel.x1];
+                if (!compare_chart) memcpy(dst, src, bytes);
+                else if (memcmp(dst, src, bytes)) {
+                    int x = 0;
+                    while (src[x].full == dst[x].full) ++x;
+                    fprintf(stderr, "Chart mismatch at %d,%d  incremental %04x full %04x\n",
+                            area.x1+x, y, dst[x].full, src[x].full);
+                    assert(0);
+                }
+            }
+        }
+    }
+}
+
 static void flush(lv_disp_drv_t *drv, const lv_area_t *a, lv_color_t *p)
 {
     assert(a->x1 >= 0 && a->x2 < 1080 && a->y1 >= 0 && a->y2 < 1240);
@@ -128,11 +158,43 @@ static void flush(lv_disp_drv_t *drv, const lv_area_t *a, lv_color_t *p)
     assert(count > 0 && count <= 1080 * 32);
     pixels += count;
     passes++;
+    check_chart_pixels(a, p);
     for (int i = 0; i < count; i++) {
         if (wb_sleeping()) assert(!p[i].full);
         frame = frame * 33u + p[i].full;
     }
     lv_disp_flush_ready(drv);
+}
+
+static void check_chart(void)
+{
+    struct view v = {.title = "Signals", .selected = -1,
+                     .chart = {.visible = true, .name = "Temperature", .unit = "C",
+                               .gauge_min = -40, .gauge_max = 125}};
+    track_chart = true;
+    for (int gauge = 0; gauge <= 1; ++gauge) {
+        enum page page = gauge ? PAGE_DASHBOARD : PAGE_PLOTTER;
+        v.chart.is_gauge = gauge;
+        v.chart.count = 0;
+        v.chart.paused = false;
+        render_view(page, &v, 50);
+        lv_refr_now(NULL);
+        for (int step = 0; step < 4; ++step) {
+            v.chart.count = step ? CHART_SAMPLES : 1;
+            for (unsigned i = 0; i < v.chart.count; ++i)
+                v.chart.samples[i] = (int)((i * 13 + step * 5) % 150) - 30;
+            v.chart.paused = step == 3;
+            pixels = 0;
+            render_view(page, &v, 50);
+            lv_refr_now(NULL);
+            assert(pixels && pixels < 1080 * 680);
+            compare_chart = true;
+            lv_obj_invalidate(lv_scr_act());
+            lv_refr_now(NULL);
+            compare_chart = false;
+        }
+    }
+    track_chart = false;
 }
 
 int wb_can_list(struct wb_can_link *links, size_t cap)
@@ -153,6 +215,11 @@ int wb_can_open(const struct wb_can_link *link) { (void)link; assert(0); return 
 int wb_can_filter(int fd, int id) { (void)fd; (void)id; assert(0); return -1; }
 int wb_can_read(int fd, struct wb_can_frame *f) { (void)fd; (void)f; assert(0); return -1; }
 int wb_serial_open(const char *name, unsigned b) { (void)name; (void)b; assert(0); return -1; }
+int wb_serial_open_config(const char *name, unsigned b, char parity, unsigned stop_bits)
+{
+    (void)parity; (void)stop_bits;
+    return wb_serial_open(name, b);
+}
 int wb_serial_read(void *p, size_t n) { (void)p; (void)n; assert(0); return -1; }
 int wb_serial_write(const void *p, size_t n) { (void)p; (void)n; assert(0); return -1; }
 void wb_serial_close(void) { assert(0); }
@@ -360,10 +427,14 @@ int main(int argc, char **argv)
     press(WB_B);
     assert(render_tile_at(160,740)==HOME_TOOLS);
     wb_tap(160,740);
+    for (int col = 0; col < 3; ++col)
+        for (int row = 0; row < 5; ++row)
+            assert(render_row_at(192 + col * 348, 339 + row * 170) == col * 5 + row);
+    assert(render_row_at(720, 340) < 0 && render_row_at(540, 420) < 0);
     press(WB_DOWN); press(WB_A); press(WB_A); /* reserved UART */
     assert(scans == 1);
     press(WB_B);
-    wb_tap(534, 340); /* gutter */
+    wb_tap(366, 340); /* gutter */
     assert(scans == 1 && !wb_done());
     wb_tap(134, 330);
     assert(scans == 2);
@@ -376,6 +447,13 @@ int main(int argc, char **argv)
     assert(reads == 1);
     press(WB_B); press(WB_B); press(WB_B);
     press(WB_START);
+    press(WB_RIGHT); /* Logs to Signal plotter. */
+    press(WB_A);
+    assert(scans == 3);
+    press(WB_A); /* The only UART is reserved. */
+    press(WB_B);
+    press(WB_LEFT);
+    press(WB_LEFT); /* Logs to Settings in the diagnostics column. */
     press(WB_DOWN);
     press(WB_A);
     assert(inspected == PAGE_DISPLAY);
@@ -517,6 +595,7 @@ int main(int argc, char **argv)
     assert(!strcmp(ssh.title,"SSH remote"));
     lv_tick_inc(31000); wb_tick();
     assert(!wb_sleeping());
+    check_chart();
     wb_shutdown();
     wb_init();
     wb_game_menu(true,true);
