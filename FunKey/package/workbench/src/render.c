@@ -1,4 +1,5 @@
 #include "render.h"
+#include "toolbox.h"
 #include "brand.h"
 #include "motion.h"
 #include "games.h"
@@ -409,7 +410,9 @@ static lv_area_t action_area(int i)
 {
     if(current==PAGE_GESTURES && i>=5) return rect(28+(i-5)*522,929,502,90);
     if(current==PAGE_GESTURES || current==PAGE_SOUNDS) return rect(28,262+i*132,1024,116);
-    if (current==PAGE_SETTINGS || current==PAGE_TOOLS) {
+    if (current==PAGE_TOOLS)
+        return rect(28+i/TOOL_ROWS*348,262+i%TOOL_ROWS*170,328,154);
+    if (current==PAGE_SETTINGS) {
         int h=170;
         return rect(28+i/5*522,262+i%5*h,502,h-16);
     }
@@ -462,7 +465,7 @@ int render_tile_at(int x, int y)
 int render_row_at(int x,int y)
 {
     int n=current==PAGE_POWER ? CONFIRM_ROW+1 : current==PAGE_QUICK ? 8 :
-          (current==PAGE_SETTINGS || current==PAGE_TOOLS) ? WB_ROWS : current==PAGE_APPEARANCE ? MOTION_ROW+1 :
+          current==PAGE_TOOLS ? TOOL_COUNT : current==PAGE_SETTINGS ? WB_ROWS : current==PAGE_APPEARANCE ? MOTION_ROW+1 :
           current==PAGE_GESTURES ? 7 : current==PAGE_SOUNDS ? 5 : 0;
     if(n) {
         for(int i=0;i<n;i++) if(inside(action_area(i),x,y)) return i;
@@ -472,6 +475,7 @@ int render_row_at(int x,int y)
         for(int i=0;i<MUSIC_FIRST;i++) if(inside(transport(i),x,y)) return i;
         return -1;
     }
+    if (model.chart.visible && inside(rect(28,264,1024,680),x,y)) return 0;
     int dy=y-ROW_Y-34;
     if(dy<0 || dy>=ROW_H*WB_ROWS || dy%ROW_H>=78 || x<28 || x>1051) return -1;
     return dy/ROW_H;
@@ -606,18 +610,31 @@ static void home_screen(void)
 static void settings_screen(void)
 {
     static const enum icon settings[]={RADIO,BT,USB,CONSOLE,COLORS,HAND,SOUND,CELL,PAD,SHUTDOWN};
-    static const enum icon tools[]={SCOPE,CONSOLE,CHIP,PINS,DOCUMENT,SCREEN,INFO,COLORS,PAD,SLIDERS};
-    bool prefs=current==PAGE_SETTINGS;
     for(int i=0;i<WB_ROWS;i++) {
         lv_area_t a=action_area(i);
         int h=lv_area_get_height(&a),x=a.x1,cy=a.y1+h/2;
         if(!visible(a.y1,h)) continue;
         bool active=model.selected==i;
-        unsigned color=prefs && i==9 ? colors->red : tint(i);
+        unsigned color=i==9 ? colors->red : tint(i);
         panel(a,color,active);
-        badge(prefs ? settings[i] : tools[i],x+77,cy,96,color,active);
+        badge(settings[i],x+77,cy,96,color,active);
         text(x+145,cy,335,model.lines[i],
              &lv_font_montserrat_40,active ? NAVY : WHITE,LV_TEXT_ALIGN_LEFT);
+    }
+}
+
+static void toolbox_screen(void)
+{
+    const unsigned accents[TOOL_COLUMNS] = {SKY, MINT, LILAC};
+    for (int i=0; i<TOOL_COUNT; ++i) {
+        lv_area_t a=action_area(i);
+        if (!visible(a.y1,lv_area_get_height(&a))) continue;
+        bool active=model.selected==i;
+        unsigned color=accents[i/TOOL_ROWS];
+        panel(a,color,active);
+        icon(toolbox[i].icon,a.x1+164,a.y1+50,66,active ? NAVY : color,active ? color : TILE);
+        text(a.x1+4,a.y1+110,320,toolbox[i].label,&lv_font_montserrat_28,
+             active ? NAVY : WHITE,LV_TEXT_ALIGN_CENTER);
     }
 }
 
@@ -1033,7 +1050,8 @@ static void paint_ui(void)
     if (model.dialog) decision();
     else if (current==PAGE_POWER) power_screen();
     else if (current==PAGE_QUICK) quick_screen();
-    else if (current==PAGE_SETTINGS || current==PAGE_TOOLS) settings_screen();
+    else if (current==PAGE_SETTINGS) settings_screen();
+    else if (current==PAGE_TOOLS) toolbox_screen();
     else if (current==PAGE_APPEARANCE) appearance_screen();
     else if (current==PAGE_GESTURES || current==PAGE_SOUNDS) preference_screen();
     else if (model.image) {
@@ -1048,7 +1066,9 @@ static void paint_ui(void)
     else if (current == PAGE_BATTERY) battery_screen();
     else {
         if (model.music) music_controls();
-        for (int i = model.music ? MUSIC_FIRST : 0; i < WB_ROWS; i++) {
+        if (model.chart.visible) chart_draw(ctx, &model.chart, colors);
+        int first = model.chart.visible ? 8 : model.music ? MUSIC_FIRST : 0;
+        for (int i = first; i < WB_ROWS; i++) {
             int y = ROW_Y + 34 + ROW_H * i;
             if (!visible(y, 80)) continue;
             bool active = i == model.selected;
@@ -1135,6 +1155,7 @@ void render_view(enum page page, const struct view *v, int battery)
     colors=&appearance_active()->colors;
     if(changed || page==PAGE_APPEARANCE) lv_obj_set_style_bg_color(screen,lv_color_hex(NAVY),0);
     if (v->loading || model.loading || changed || page==PAGE_APPEARANCE || v->dialog!=model.dialog || page != current || v->image != model.image || model.keyboard != v->keyboard ||
+        model.chart.visible != v->chart.visible ||
         model.low_battery != v->low_battery || model.music!=v->music ||
         (v->music && (model.playing!=v->playing || model.track!=v->track || strcmp(model.lines[0],v->lines[0]))) ||
         model.number_pad != v->number_pad || memcmp(model.keycaps, v->keycaps, sizeof(v->keycaps)) ||
@@ -1184,7 +1205,8 @@ void render_view(enum page page, const struct view *v, int battery)
             lv_obj_invalidate_area(screen, &area);
         }
     } else {
-        for (int i = 0; i < ((page == PAGE_HOME || page == PAGE_UTILITIES) ? tile_count(page) : WB_ROWS); i++) {
+        if (v->chart.visible) chart_invalidate(screen,&model.chart,&v->chart);
+        for (int i = v->chart.visible ? 8 : 0; i < ((page == PAGE_HOME || page == PAGE_UTILITIES) ? tile_count(page) : WB_ROWS); i++) {
             if ((model.selected == i) == (v->selected == i) && model.highlight[i] == v->highlight[i] &&
                 !strcmp(model.lines[i], v->lines[i]))
                 continue;

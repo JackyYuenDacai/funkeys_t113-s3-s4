@@ -15,8 +15,13 @@ target_include_directories(wb_lvgl PUBLIC src "${LVGL_DIR}")
 target_compile_options(wb_lvgl PRIVATE -Os -ffunction-sections -fdata-sections)
 
 set(monitors src/debug.c src/analyzer.c src/terminal.c)
+set(instruments src/recorder.c src/record_storage.c src/modbus.c src/usb_explorer.c
+                src/instruments.c src/dbc.c src/chart.c)
+# Buildroot's -Ofast must not remove nonfinite input checks on the handheld.
+set_source_files_properties(src/dbc.c src/instruments.c src/chart.c
+                            PROPERTIES COMPILE_FLAGS "-fno-fast-math")
 set(frontend src/formula.c src/motion.c src/theme.c src/skins.c src/appearance.c src/preferences.c src/utilities.c src/launcher.c src/connections.c src/render.c src/catalog.c
-             src/rom_scan.c src/games.c src/shelf.c src/save_manager.c src/battery.c src/controller.c ${monitors})
+             src/rom_scan.c src/games.c src/shelf.c src/save_manager.c src/battery.c src/controller.c ${monitors} ${instruments})
 if(WB_PC)
     if(NOT WIN32)
         message(FATAL_ERROR "WB_PC requires a Windows target")
@@ -49,12 +54,17 @@ if(WB_HOST_TEST)
     add_executable(wb-terminal-storage-check src/terminal.c tests/terminal.c)
     target_include_directories(wb-terminal-storage-check PRIVATE src)
     add_test(NAME terminal_storage COMMAND wb-terminal-storage-check)
-    foreach(test catalog rom_scan shelf analyzer terminal controller battery save_manager)
+    foreach(test catalog rom_scan shelf analyzer terminal controller battery save_manager
+                 modbus recorder record_storage dbc instruments)
         add_executable(wb-${test}-check src/${test}.c tests/${test}.c)
         target_include_directories(wb-${test}-check PRIVATE src)
         target_compile_definitions(wb-${test}-check PRIVATE WB_PC)
         add_test(NAME ${test} COMMAND wb-${test}-check)
     endforeach()
+    target_sources(wb-instruments-check PRIVATE src/dbc.c)
+    add_executable(wb-usb_explorer-check tests/usb_explorer.c)
+    target_include_directories(wb-usb_explorer-check PRIVATE src)
+    add_test(NAME usb_explorer COMMAND wb-usb_explorer-check)
     if(WB_PC)
         add_test(NAME simulator COMMAND FunKey-Workbench --self-test)
     endif()

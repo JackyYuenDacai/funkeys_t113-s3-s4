@@ -438,7 +438,16 @@ on first use. Its 29 fictional titles and emulator entries are empty
 files. PC launches show the selected ROM, program and core. The simulator
 uses the same LVGL renderer and controller as the device, simulates bus
 traffic and never executes the mock files. Favorites, recents and emulator
-choices persist inside the mock card. Debug logs stay in memory.
+choices persist inside the mock card. Continuous recordings go to
+`mock-sd/mnt/FunKey/workbench/logs`. Single debug snapshots stay in memory.
+
+Press **Space** on Home to try the five instruments in the middle column.
+**CAN dashboard** reads the included `Demo.dbc` with simulated motor speed,
+temperature and voltage on ID `0x120`. **Signal plotter** reads those same
+three values as serial CSV. The mock serial ports also respond to Modbus
+register reads. **USB devices** shows two adapters and a controller.
+Start **Data recorder**, press Space for a bookmark, then B to close the
+file. Open **Logs** to preview the recording.
 
 Try **Settings → Bluetooth → Scan** with the simulated **Legacy PIN speaker**
 (`0042`) or **Passkey sensor** (`012345`). These codes work only in the
@@ -448,7 +457,7 @@ Select a saved device to try trust and reconnect. The **Passkey sensor**
 reports 0%, while the **Legacy PIN speaker** has no battery reading.
 
 **Save manager** includes both valid and damaged example snapshots.
-Simulated saves, profiles, serial presets and logs stay in memory. Use
+Simulated saves, profiles and serial presets stay in memory. Use
 Left and Right in **Battery dashboard** to try charging, low battery and
 missing readings. Arrow keys simulate stick movement during calibration.
 The simulator never connects to host radios, serial adapters or CAN buses.
@@ -482,13 +491,24 @@ to test the complete selection and mock launch flow without opening a window.
 
 ## Interface tools
 
+Press Start on Home or select **Toolbox**. Use Left and Right to move
+between the three columns and Up and Down to choose a tool. Each running
+instrument owns its ports. It keeps working under the System Menu and
+releases them when you leave the tool. Active capture, plotting and
+Modbus polling postpone idle sleep.
+
 | Tool | Operation |
 | --- | --- |
+| Data recorder | Stream CAN, serial RX or both to rotating CSV files on the SD card. |
+| CAN dashboard | Decode a selected DBC signal into a physical value, gauge and history. |
+| Modbus RTU | Poll holding or input registers on multiple devices over one serial port. |
+| USB devices | Inspect attached devices, interfaces, drivers and serial port names. |
+| Signal plotter | Plot numeric serial lines, a CSV column or a decoded CAN signal. |
 | CAN Debug | Read classic SocketCAN frames, inspect timestamps and standard or extended IDs, set an exact numeric ID filter, pause and save. |
 | Serial Debug | Select an available port and 8N1 baud rate. Toggle ASCII and hex. Review a short hex command before sending. |
 | I2C Tools | List kernel-registered buses, devices, addresses and drivers without probing the bus. |
 | GPIO | Inspect line names, directions and reported owners without requesting or driving pins. AL means active low. A missing owner does not establish that a pin is safe to use. |
-| Logs | Browse CAN text, raw serial captures and both CSV formats. The binary preview displays bytes in hex. |
+| Logs | Browse continuous CSV recordings and CAN or serial snapshots. The binary preview displays bytes in hex. |
 | Toolbox | Includes boot framebuffer details, recent DISP2 kernel messages, system information, color bars and button testing. |
 
 In either debug tool, move up or down to choose a field. Left and right
@@ -516,6 +536,83 @@ editor or switches the serial display format.
   mounted. Save before leaving the tool or opening another port. A busy
   bus can overrun a bounded capture. Check the system clock before using
   timestamps to correlate data across boots.
+
+### Data recorder
+
+1. Select an active CAN link, an available UART, or both. Set an unused
+   input to **Off**. Set the serial baud rate (8N1) and select a segment
+   size of 1, 2 (default), 8 or 32 MiB. A down CAN link can be started
+   separately in **CAN Debug**. The recorder only receives data.
+2. Select **Start recording**. Start or **Add bookmark** inserts a numbered
+   marker. B or **Stop recording** flushes the file and returns to setup.
+   Stop before sharing or removing the SD card. A disconnected port or
+   storage error ends the session with a status message.
+3. Open **Logs** for a bounded preview. Full CSV files live under
+   `/mnt/FunKey/workbench/logs`. Each segment has a header and a name
+   such as `20260601-150522-001-rec-000003.csv`. Rotation opens a new
+   file and preserves previous files. The handheld checks available
+   space before each segment and reserves an extra MiB for other uses.
+
+CAN, SERIAL and MARK rows share elapsed milliseconds since Start and
+Unix wall-clock seconds. Elapsed times describe when Startup drained the
+input batch. CAN rows also include the frame timestamp. Serial rows carry
+up to 16 raw bytes as hex, independent of message boundaries. The writer
+buffers 16 KiB and flushes to the OS at least once a second during normal
+polling. Rotation and Stop sync to storage. Slow media or heavy traffic
+can overrun device queues. Verify throughput on the intended hardware.
+
+### CAN dashboard and signal plotter
+
+Copy a classic CAN `.dbc` file into `/mnt/FunKey/workbench/dbc/` on the SD
+card. Create the folder if needed. Open **CAN dashboard** and select the
+link, DBC file and signal. The importer reads up to 32 filenames, 1 MiB
+per file, 2,048 bytes per line and 256 signals. It supports signed and
+unsigned 1–64 bit integers in Intel and Motorola order, scale, offset,
+limits and units. Extended identifiers use bit 31 in the DBC message ID.
+Multiplexed signals, floating-point wire types and CAN FD are unsupported.
+
+**Signal plotter** also accepts a single decimal number per serial line or
+one of the first 32 comma-separated fields. Select the source, port, baud
+and column, then start. For example, column two of `1500,48,12.4` plots
+`48`. Send CR, LF or CRLF after each row. Rows longer than 511 bytes and
+invalid numeric fields are skipped.
+
+Both views show the latest, minimum and maximum values for up to 128
+samples. Horizontal spacing represents samples. Left and Right switch
+channels. A or tapping the graph pauses or resumes. While paused, new
+readings are discarded. Start clears history and B returns to setup.
+
+### Modbus RTU
+
+Use a dedicated serial link with a single master. For RS-485 use an
+adapter that controls transmit direction automatically. Opening the page
+does not transmit. **Start polling** sends register read requests until
+you stop or leave the page.
+
+1. Select an available port, 1,200–230,400 baud and the framing required
+   by the devices (8E1, 8O1, 8N1 or 8N2). Start rescans ports in setup.
+2. Choose 1–8 devices. Use **Configure device** to select each slot, then
+   set its unit address (1–247), function 03 (holding) or 04 (input),
+   zero-based start offset and register count (1–125). The last offset
+   must fit in 0–65535. A opens the number editor. Left/right selects a
+   digit, up/down changes it, A applies and B cancels.
+3. Choose **Start polling**. The instrument cycles through the slots,
+   showing each first register in decimal and hex. Select a device to
+   inspect all its registers. Left/right pages through values, up/down
+   switches devices, and B returns to the live list. B there stops polling.
+
+Each request checks the unit, function, length and CRC. Exceptions,
+timeouts and malformed replies replace stale readings for that device.
+The monitor never sends broadcasts or writes registers. Settings last
+until the tool is closed.
+
+### USB devices
+
+Select a peripheral to see VID/PID, manufacturer, speed, interface classes,
+bound drivers and associated `/dev/ttyUSB*` or `/dev/ttyACM*` nodes.
+The explorer reads Linux sysfs every 1.5 seconds and on Start. It lists
+up to 32 peripherals and 16 interfaces per device. Scroll details with
+the arrows. It never claims an interface or opens a port.
 
 ### CAN analyzer
 
@@ -596,8 +693,8 @@ frames against a known transmitter on an isolated test bus. Reopen a saved
 capture in Logs. Use the [display handoff checks](../../../DISP2_HANDOFF.md)
 to verify the boot logo separately.
 
-To add a tool, give it a page ID in `src/wb.h`, a title and an entry in
-the `tools` catalogue in `src/launcher.c`. Snapshot pages can use
+To add a tool, give it a page ID in `src/wb.h` and an entry in
+`src/toolbox.h`. Register its handlers in `src/launcher.c`. Snapshot pages can use
 `wb_inspect` in `src/inspect.c`. Streaming pages should bound reads per
 tick and release their descriptors when the user leaves.
 

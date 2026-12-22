@@ -35,7 +35,9 @@ int main(void)
     assert(observer >= 0);
     struct termios before, during, after;
     assert(tcgetattr(fd, &before) == 0);
-    assert(configure(fd, B115200) == 0);
+    assert(configure(fd, B115200, 'X', 1) < 0 && serial_fd == -1);
+    assert(configure(fd, B115200, 'N', 0) < 0 && serial_fd == -1);
+    assert(configure(fd, B115200, 'N', 1) == 0);
     assert(tcgetattr(fd, &during) == 0);
     assert(cfgetispeed(&during) == B115200 && cfgetospeed(&during) == B115200);
     assert((during.c_cflag & (CSIZE | PARENB | CSTOPB | CRTSCTS)) == CS8);
@@ -63,7 +65,9 @@ int main(void)
     close(observer);
 
     fd = open(ptsname(master), O_RDWR | O_NONBLOCK | O_NOCTTY);
-    assert(fd >= 0 && configure(fd, B9600) == 0);
+    assert(fd >= 0 && configure(fd, B9600, 'N', 2) == 0);
+    assert(tcgetattr(fd, &during) == 0);
+    assert((during.c_cflag & (CSIZE | PARENB | CSTOPB | CRTSCTS)) == (CS8 | CSTOPB));
     close(master);
     assert(wb_serial_read(buf, sizeof(buf)) < 0 && serial_fd == -1);
     assert(wb_serial_error()[0]);

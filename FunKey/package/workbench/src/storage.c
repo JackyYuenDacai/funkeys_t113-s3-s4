@@ -1,6 +1,7 @@
 /* Keep settings and captures on removable storage, never in the boot environment. */
 #define _POSIX_C_SOURCE 200809L
 #include "wb.h"
+#include "record_storage.h"
 
 #include <dirent.h>
 #include <errno.h>
@@ -43,6 +44,11 @@ fail:
     error = errno;
     close(fd);
     return -error;
+}
+
+int wb_open_log_directory(void)
+{
+    return storage(true, true);
 }
 
 const char *wb_library_directory(void)
@@ -165,7 +171,8 @@ static bool is_log(const char *name)
         } else if (name[i] < '0' || name[i] > '9') return false;
     }
     return !strcmp(name + 20, "can.txt") || !strcmp(name + 20, "serial.bin")
-        || !strcmp(name + 20, "can.csv") || !strcmp(name + 20, "serial.csv");
+        || !strcmp(name + 20, "can.csv") || !strcmp(name + 20, "serial.csv")
+        || record_storage_valid_name(name);
 }
 
 /* Retain only the newest cap names even on a card with many captures. */

@@ -6,6 +6,34 @@
 
 #define COUNT(a) (sizeof(a) / sizeof((a)[0]))
 
+/* Upgrade existing sample cards without replacing user-supplied definitions.
+ * Only create a file below ordinary directories on the mock card. */
+static void seed_dbc(void)
+{
+    static const wchar_t *const folders[] = {
+        L"mock-sd\\mnt", L"mock-sd\\mnt\\FunKey",
+        L"mock-sd\\mnt\\FunKey\\workbench", L"mock-sd\\mnt\\FunKey\\workbench\\dbc"
+    };
+    for (size_t i = 0; i < COUNT(folders); ++i) {
+        if (!CreateDirectoryW(folders[i], NULL) && GetLastError() != ERROR_ALREADY_EXISTS) return;
+        DWORD a = GetFileAttributesW(folders[i]);
+        if (a == INVALID_FILE_ATTRIBUTES || !(a & FILE_ATTRIBUTE_DIRECTORY) ||
+            (a & FILE_ATTRIBUTE_REPARSE_POINT)) return;
+    }
+    static const char definition[] =
+        "BO_ 288 Motor: 8 ECU\n"
+        " SG_ RPM : 0|16@1+ (1,0) [0|8000] \"rpm\" Vector__XXX\n"
+        " SG_ MotorTemp : 16|8@1+ (1,-40) [-40|215] \"C\" Vector__XXX\n"
+        " SG_ Voltage : 24|16@1+ (0.1,0) [0|60] \"V\" Vector__XXX\n";
+    const wchar_t *path = L"mock-sd\\mnt\\FunKey\\workbench\\dbc\\Demo.dbc";
+    HANDLE f = CreateFileW(path, GENERIC_WRITE, 0, NULL, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, NULL);
+    if (f == INVALID_HANDLE_VALUE) return;
+    DWORD written;
+    bool ok = WriteFile(f, definition, sizeof definition - 1, &written, NULL) &&
+              written == sizeof definition - 1;
+    if (!CloseHandle(f) || !ok) DeleteFileW(path);
+}
+
 static bool populate(void)
 {
     static const wchar_t *const folders[] = {
@@ -81,8 +109,11 @@ bool pc_prepare(void)
     if (!SetCurrentDirectoryW(path)) return false;
 
     DWORD attr = GetFileAttributesW(L"mock-sd");
-    if (attr != INVALID_FILE_ATTRIBUTES)
-        return (attr & FILE_ATTRIBUTE_DIRECTORY) && !(attr & FILE_ATTRIBUTE_REPARSE_POINT);
+    if (attr != INVALID_FILE_ATTRIBUTES) {
+        if (!(attr & FILE_ATTRIBUTE_DIRECTORY) || (attr & FILE_ATTRIBUTE_REPARSE_POINT)) return false;
+        seed_dbc();
+        return true;
+    }
     if (GetLastError() != ERROR_FILE_NOT_FOUND) return false;
 
     /* Publish only a complete card. MoveFile cannot replace an existing tree. */
@@ -91,5 +122,7 @@ bool pc_prepare(void)
                  GetCurrentProcessId(), GetTickCount()) < 0) return false;
     if (!CreateDirectoryW(stage, NULL) || !SetCurrentDirectoryW(stage)) return false;
     bool ok = populate();
-    return SetCurrentDirectoryW(path) && ok && MoveFileW(stage, L"mock-sd");
+    if (!SetCurrentDirectoryW(path) || !ok || !MoveFileW(stage, L"mock-sd")) return false;
+    seed_dbc();
+    return true;
 }

@@ -42,6 +42,16 @@ int main(void)
     assert(wb_logs(names, 4) == 0);
     assert(wb_read_log(names[0], rows, 4) == -ELOOP);
     assert(!unlinkat(logs, names[0], 0));
+    const char part[] = "20260601-150522-001-rec-000003.csv";
+    int session = wb_open_log_directory();
+    assert(session >= 0);
+    int segment = openat(session, part, NEW_FILE, 0644);
+    const char mark[] = "elapsed_ms,source,bookmark\n200,MARK,1\n";
+    assert(segment >= 0 && !write_all(segment, mark, sizeof mark - 1));
+    assert(wb_logs(names, 4) == 1 && !strcmp(names[0], part));
+    assert(wb_read_log(part, rows, 4) == 2 && !strcmp(rows[1], "200,MARK,1"));
+    assert(wb_read_log("20260601-150522-001-rec-00/003.csv", rows, 4) == -EINVAL);
+    assert(!unlinkat(session, part, 0) && !close(session));
     const char csv[] = "elapsed_ms,dir,hex,text\n35,TX,41,|A\n";
     assert(!wb_save_log("serial-csv", csv, sizeof(csv)-1));
     assert(!wb_save_log("can-csv", csv, sizeof(csv)-1));

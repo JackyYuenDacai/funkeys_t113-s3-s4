@@ -4,6 +4,11 @@
 #include "battery.h"
 #include "controller.h"
 #include "utilities.h"
+#include "recorder.h"
+#include "record_storage.h"
+#include "instruments.h"
+#include "modbus.h"
+#include "usb_explorer.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -148,6 +153,94 @@ static int check_tools(void)
     return 0;
 }
 
+/* Exercise all five middle-column tiles through the real controller and
+ * LVGL. Only the simulator's ports and its exclusively created CSV are used. */
+static int check_instruments(void)
+{
+    wb_shortcut('H');
+    step(WB_START);
+    tap(540, 340);
+    step(WB_A);
+    if (!recorder_busy()) return 40;
+    wb_system_menu();
+    lv_tick_inc(31000);
+    wb_tick();
+    if (wb_sleeping() || !recorder_busy()) return 41;
+    wb_system_menu();
+    step(WB_START);
+    tap(120, 389); /* Stop and flush the session. */
+    const char *name = record_storage_name();
+    if (recorder_busy() || !record_storage_valid_name(name)) return 42;
+    char rows[32][WB_COLS], path[sizeof(RECORD_LOGS) + WB_COLS];
+    int count = wb_read_log(name, rows, 32);
+    bool can = false, serial = false, mark = false;
+    for (int i = 0; i < count; i++) {
+        if (strstr(rows[i], ",CAN,")) can = true;
+        if (strstr(rows[i], ",SERIAL,")) serial = true;
+        if (strstr(rows[i], ",MARK,")) mark = true;
+    }
+    snprintf(path, sizeof path, "%s/%s", RECORD_LOGS, name);
+    if (remove(path) || !can || !serial || !mark) return 43;
+    step(WB_B);
+
+    tap(540, 510);
+    step(WB_A);
+    struct view v = {0};
+    instruments_view(&v);
+    if (!v.chart.is_gauge || !v.chart.count || strcmp(v.chart.name, "RPM")) return 44;
+    tap(500, 650);
+    if (instruments_busy()) return 45;
+    step(WB_A); step(WB_RIGHT);
+    v = (struct view){0};
+    instruments_view(&v);
+    if (strcmp(v.chart.name, "MotorTemp")) return 46;
+    step(WB_B); step(WB_B);
+
+    tap(540, 680);
+    if (modbus_busy()) return 47;
+    tap(180, 303 + 3*86); /* Two devices. Configure the second as FC04. */
+    tap(180, 303 + 4*86);
+    tap(180, 303 + 6*86);
+    tap(180, 303 + 7*86);
+    step(WB_UP); step(WB_A); /* Offset one. */
+    if (modbus_busy()) return 47;
+    tap(180, 303 + 9*86);
+    if (!modbus_busy()) return 48;
+    for (int i = 0; i < 10; ++i) { lv_tick_inc(30); wb_tick(); }
+    v = (struct view){0};
+    modbus_view(&v);
+    if (!strstr(v.title, "live") || !strstr(v.lines[0], "0x0064") ||
+        !strstr(v.lines[1], "0x04B2")) return 49;
+    step(WB_A);
+    v = (struct view){0};
+    modbus_view(&v);
+    if (!strstr(v.title, "FC04") || !strstr(v.lines[3], "00004")) return 49;
+    step(WB_B);
+    step(WB_B); step(WB_B);
+    if (modbus_busy()) return 50;
+
+    tap(540, 850);
+    step(WB_A);
+    v = (struct view){0};
+    usb_explorer_view(&v);
+    if (!strstr(v.subtitle, "0403") || !strstr(v.lines[5], "ttyUSB0")) return 51;
+    step(WB_B); step(WB_B);
+
+    tap(540, 1020);
+    step(WB_A);
+    v = (struct view){0};
+    instruments_view(&v);
+    if (!v.chart.count || v.chart.is_gauge || strcmp(v.chart.name, "Column 1")) return 52;
+    step(WB_B);
+    tap(200, 389); /* Change source from serial to CAN. */
+    tap(200, 303);
+    v = (struct view){0};
+    instruments_view(&v);
+    if (!v.chart.count || v.chart.is_gauge || strcmp(v.chart.name, "RPM")) return 53;
+    step(WB_B); step(WB_B); step(WB_B);
+    return 0;
+}
+
 /* CLI regression path, no window, real devices, preferences or child processes. */
 int pc_self_test(void)
 {
@@ -206,6 +299,7 @@ int pc_self_test(void)
     v = (struct view){0};
     games_view(&v);
     if (!v.cards[0].unavailable) return 13;
+    int instruments = check_instruments();
     wb_shutdown();
-    return 0;
+    return instruments;
 }

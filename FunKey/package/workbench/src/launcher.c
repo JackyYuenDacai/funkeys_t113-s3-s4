@@ -9,6 +9,11 @@
 #include "utilities.h"
 #include "preferences.h"
 #include "appearance.h"
+#include "toolbox.h"
+#include "recorder.h"
+#include "instruments.h"
+#include "modbus.h"
+#include "usb_explorer.h"
 #include <time.h>
 #include "lvgl.h"
 
@@ -39,14 +44,37 @@ static const char *const titles[] = {
     [PAGE_BATTERY] = "Battery", [PAGE_CONTROLLER] = "Controllers",
     [PAGE_POWER] = "Power", [PAGE_SLEEP] = "", [PAGE_APPEARANCE] = "Appearance"
 };
-static const enum page tools[] = {
-    PAGE_CAN, PAGE_SERIAL, PAGE_I2C, PAGE_GPIO, PAGE_LOGS,
-    PAGE_DISPLAY, PAGE_SYSTEM, PAGE_COLORS, PAGE_BUTTONS, PAGE_SETTINGS
+static void dashboard_enter(void) { instruments_enter(false); }
+static void plotter_enter(void) { instruments_enter(true); }
+
+/* The active tool owns the ports until it is closed, including while
+ * the System Menu is visible. Release it before opening another page. */
+struct tool_ops {
+    void (*enter)(void);
+    void (*leave)(void);
+    bool (*key)(enum key);
+    bool (*tap)(int);
+    bool (*tick)(uint32_t);
+    bool (*busy)(void);
+    void (*view)(struct view *);
+};
+static const struct tool_ops instruments[] = {
+    [PAGE_RECORDER] = {recorder_enter, recorder_leave, recorder_key, recorder_tap,
+                       recorder_tick, recorder_busy, recorder_view},
+    [PAGE_DASHBOARD] = {dashboard_enter, instruments_leave, instruments_key, instruments_tap,
+                        instruments_tick, instruments_busy, instruments_view},
+    [PAGE_PLOTTER] = {plotter_enter, instruments_leave, instruments_key, instruments_tap,
+                      instruments_tick, instruments_busy, instruments_view},
+    [PAGE_MODBUS] = {modbus_enter, modbus_leave, modbus_key, modbus_tap,
+                     modbus_tick, modbus_busy, modbus_view},
+    [PAGE_USB_EXPLORER] = {usb_explorer_enter, usb_explorer_leave, usb_explorer_key,
+                           usb_explorer_tap, usb_explorer_tick, usb_explorer_busy, usb_explorer_view}
 };
 static const char *const buttons[] = {"Up", "Down", "Left", "Right", "A", "B", "Start"};
 static bool has_touch;
 static struct {
     enum page page;
+    const struct tool_ops *instrument;
     enum page battery_origin;
     bool power_settings, powering_down;
     int confirm_power;
@@ -124,9 +152,16 @@ static void enter(enum page page)
     if (state.page == PAGE_CONNECTIONS)
         connections_leave();
     if (state.page == PAGE_UTILITY) utility_close();
+    if (state.instrument) state.instrument->leave();
     state.page = page;
+    state.instrument = (unsigned)page < COUNT(instruments) && instruments[page].enter
+        ? &instruments[page] : NULL;
     state.message[0] = 0;
     state.row = state.count = 0;
+    if (state.instrument) {
+        state.instrument->enter();
+        return;
+    }
     switch (page) {
     case PAGE_HOME:
         games_last_title(state.recent, sizeof state.recent);
@@ -175,8 +210,13 @@ static void make_view(struct view *v)
 {
     v->volume = state.volume;
     v->selected = -1;
-    SET(v->title, "%s", titles[state.page]);
     SET(v->hint, "D-pad Move       A Select       B Back");
+    if (state.instrument) {
+        SET(v->title, "%s", toolbox[state.tool].label);
+        state.instrument->view(v);
+        return;
+    }
+    SET(v->title, "%s", titles[state.page]);
     if (debug_page()) {
         debug_view(v);
         return;
@@ -227,11 +267,8 @@ static void make_view(struct view *v)
         v->selected = state.tile;
         break;
     case PAGE_TOOLS: {
-        SET(v->subtitle, "Interfaces and diagnostics");
-        int first = (state.tool / WB_ROWS) * WB_ROWS;
-        for (int i = 0; i < WB_ROWS && i + first < COUNT(tools); i++)
-            SET(v->lines[i], "%s", titles[tools[first + i]]);
-        v->selected = state.tool - first;
+        SET(v->subtitle, "Interfaces, instruments and diagnostics");
+        v->selected = state.tool;
         break;
     }
     case PAGE_GESTURES: case PAGE_SOUNDS:
@@ -307,6 +344,10 @@ static void refresh(void)
         v.selected = state.quick_row;
         SET(v.title, "%s", titles[PAGE_QUICK]);
         SET(v.subtitle, "%s", state.overlay ? "Paused  /  B or repeat gesture to resume" : "Quick controls");
+        if (state.page == PAGE_RECORDER && recorder_busy())
+            SET(v.subtitle, "Recording  /  Leaving the tool stops recording");
+        if (state.page == PAGE_MODBUS && modbus_busy())
+            SET(v.subtitle, "Modbus polling active  /  Leave tool to stop");
         SET(v.lines[0], "Resume");
         if (state.overlay) {
             if (state.legacy) SET(v.lines[5], "Emulator menu");
@@ -536,6 +577,10 @@ static void game_action(enum game_action action)
 void wb_shutdown(void)
 {
     sound_stop();
+    if (state.instrument) {
+        state.instrument->leave();
+        state.instrument = NULL;
+    }
     if (state.page == PAGE_APPEARANCE) appearance_leave();
     render_free();
     appearance_free();
@@ -727,6 +772,8 @@ void wb_key(enum key key)
         }
     } else if (state.page == PAGE_GAMES) {
         game_action(games_key(key));
+    } else if (state.instrument) {
+        if (state.instrument->key(key)) wb_home();
     } else if (debug_page()) {
         debug_key(key);
     } else if (state.page == PAGE_HOME) {
@@ -747,15 +794,15 @@ void wb_key(enum key key)
             wb_home();
         }
     } else if (state.page == PAGE_TOOLS) {
+        int row = state.tool % TOOL_ROWS, column = state.tool / TOOL_ROWS;
         if (key == WB_LEFT || key == WB_RIGHT)
-            state.tool = (state.tool + WB_ROWS/2) % COUNT(tools);
-        if (key == WB_UP)
-            state.tool = (state.tool + COUNT(tools) - 1) % COUNT(tools);
-        if (key == WB_DOWN)
-            state.tool = (state.tool + 1) % COUNT(tools);
+            column = (column + TOOL_COLUMNS + (key == WB_LEFT ? -1 : 1)) % TOOL_COLUMNS;
+        if (key == WB_UP || key == WB_DOWN)
+            row = (row + TOOL_ROWS + (key == WB_UP ? -1 : 1)) % TOOL_ROWS;
+        state.tool = column * TOOL_ROWS + row;
         if (key == WB_A) {
             state.from_tools = true;
-            enter(tools[state.tool]);
+            enter(toolbox[state.tool].page);
         }
     } else if (state.page == PAGE_SETTINGS) {
         if (key == WB_A && state.row == STYLE_ROW) {
@@ -882,14 +929,17 @@ void wb_tap(int x, int y)
         cue(preferences.open);
         utility_tap(row);
         refresh();
+    } else if (state.instrument) {
+        cue(preferences.open);
+        if (state.instrument->tap(row)) wb_home();
+        refresh();
     } else if (debug_page()) {
         cue(preferences.open);
         debug_tap_row(row);
         refresh();
     } else if (state.page == PAGE_TOOLS) {
-        int index = (state.tool / WB_ROWS) * WB_ROWS + row;
-        if (index >= COUNT(tools)) return;
-        state.tool = index;
+        if (row >= TOOL_COUNT) return;
+        state.tool = row;
         wb_key(WB_A);
     } else if (state.page == PAGE_LOGS) {
         int index = (state.row / WB_ROWS) * WB_ROWS + row;
@@ -919,7 +969,8 @@ void wb_tick(void)
     /* A quiet monitor may still be waiting for its first frame or a trigger.
      * Keep polling even when a monitor submenu obscures the live view. */
     if (state.overlay || state.page == PAGE_CONNECTIONS || (state.page == PAGE_UTILITY && utility_busy()) ||
-        (debug_page() && debug_capturing()) || state.confirm_power || state.done || wb_play_pending()) {
+        (debug_page() && debug_capturing()) || (state.instrument && state.instrument->busy()) ||
+        state.confirm_power || state.done || wb_play_pending()) {
         state.last_input = lv_tick_get();
     } else if (state.timeout && lv_tick_elaps(state.last_input) >= idle_seconds[state.timeout]*1000u) {
         if (connections_in_use()) {
@@ -944,6 +995,11 @@ void wb_tick(void)
     }
     if (state.page == PAGE_UTILITY && utility_tick()) refresh();
     if (debug_page() && debug_tick()) state.dirty = true;
+    if (state.instrument) {
+        bool busy = state.instrument->busy();
+        bool changed = state.instrument->tick(lv_tick_get());
+        if ((changed && !state.quick) || busy != state.instrument->busy()) state.dirty = true;
+    }
     if (lv_tick_elaps(state.last_power) >= 5000) {
         update_battery();
 #ifndef WB_PC
