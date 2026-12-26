@@ -86,6 +86,7 @@ static void bluetooth(void)
     open_peer(4); /* Reconnect with the saved bond */
     assert(!connections_keyboard() && !strcmp(show().cards[4].tag,"Connected"));
     connections_tap(4);
+    assert(!strcmp(show().cards[1].tag, "Trusted"));
     assert(!strcmp(show().cards[3].tag,"--")); /* Peripheral has no Battery1. */
     connections_tap(4);
     connections_tap(1);
@@ -129,6 +130,16 @@ static void device_settings(void)
     connections_tap(3);
     connections_tap(3); /* Refresh battery. */
     assert(connections_tick() && !strcmp(show().cards[3].tag, "83%"));
+    assert(!strcmp(show().cards[1].tag, "Trusted"));
+    assert(!strcmp(show().cards[2].tag, "Off"));
+    connections_tap(1);
+    connections_tap(1);
+    assert(connections_tick() && !strcmp(show().cards[1].tag, "Off"));
+    connections_tap(0); /* Disconnect and reconnect without pairing again. */
+    assert(connections_tick());
+    open_peer(3);
+    connections_tap(3);
+    assert(!strcmp(show().cards[1].tag, "Off"));
     connections_tap(2); /* Never enable reconnect for an untrusted device. */
     assert(strstr(show().hint, "Trust") && !strcmp(show().cards[2].tag, "Off"));
     connections_tap(1);
@@ -155,7 +166,7 @@ static void device_settings(void)
     connections_maintain(60000);
     connections_enter(BLUETOOTH);
     assert(connections_tick() && !strcmp(show().cards[3].tag, "Connected"));
-    assert(!strcmp(show().cards[5].tag, "Saved")); /* Untrusted peer stays disconnected. */
+    assert(!strcmp(show().cards[5].tag, "Saved")); /* Trust alone does not opt in. */
     connections_tap(3);
     connections_tap(1);
     connections_tap(1);

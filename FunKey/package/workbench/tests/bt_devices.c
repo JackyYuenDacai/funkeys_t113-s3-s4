@@ -35,6 +35,12 @@ static void authorization(void)
     g_assert_false(bt_can_update(&r, props));
     r.op = TRUST_DEVICE;
     g_assert_true(bt_can_update(&r, props));
+    g_autoptr(GVariant) unpaired = g_variant_ref_sink(g_variant_new_parsed(
+        "{'Address': <'" ADDRESS "'>, 'Paired': <false>}"));
+    g_autoptr(GVariant) blocked = g_variant_ref_sink(g_variant_new_parsed(
+        "{'Address': <'" ADDRESS "'>, 'Paired': <true>, 'Blocked': <true>}"));
+    g_assert_false(bt_can_update(&r, unpaired));
+    g_assert_false(bt_can_update(&r, blocked));
     r.target.address[0] = '1'; /* Stale selection. */
     g_assert_false(bt_can_update(&r, props));
     g_assert_false(bt_can_update(&r, NULL));

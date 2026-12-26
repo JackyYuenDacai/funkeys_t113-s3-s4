@@ -63,6 +63,7 @@ static void change_link(const struct request *r)
             if (prompt.kind == PAIR_DISPLAY || prompt.kind == PAIR_COMPARE)
                 snprintf(prompt.code, sizeof(prompt.code), "%s", devices[i].code);
         } else if (r->op == JOIN || r->op == DROP_LINK || r->op == FORGET) {
+            if (current->service == BLUETOOTH && r->op == JOIN && !p->saved) p->trusted = true;
             p->connected = r->op == JOIN;
             p->saved = r->op != FORGET;
             p->auto_paused = r->op == DROP_LINK && p->auto_connect;
@@ -139,7 +140,7 @@ void connection_reply(unsigned id, const char *answer)
     } else {
         bool typed = prompt.kind == PAIR_PIN || prompt.kind == PAIR_PASSKEY;
         if (!strcmp(answer, typed ? devices[pairing].code : ""))
-            current->peers[pairing].saved = current->peers[pairing].connected = true;
+            current->peers[pairing].trusted = current->peers[pairing].saved = current->peers[pairing].connected = true;
         else
             snprintf(current->message, sizeof(current->message), "Incorrect code. Try pairing again.");
     }
@@ -152,7 +153,7 @@ bool connection_poll(struct connections *out)
         /* Advance the mock keyboard deterministically, without host input. */
         prompt.entered = ++polls / 24;
         if (prompt.entered > 6) {
-            current->peers[pairing].saved = current->peers[pairing].connected = true;
+            current->peers[pairing].trusted = current->peers[pairing].saved = current->peers[pairing].connected = true;
             connection_finish();
         }
     }

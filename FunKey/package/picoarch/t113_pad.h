@@ -2,6 +2,7 @@
  * controller, independent of SDL 1.2 joystick enumeration and reconnects. */
 #include <errno.h>
 #include <fcntl.h>
+#include <sys/inotify.h>
 #include <unistd.h>
 #include "gamepad.h"
 
@@ -19,6 +20,16 @@ static int open_pad(struct gamepad *pad)
 {
 	for (int i = 0; i < 32; i++) {
 		char path[48], name[128] = {0};
+		/* evdev_release waits for an RCU grace period per close. Probing
+		 * every input on the game thread freezes the T113 for ~280 ms.
+		 * Look up the name in sysfs, then recheck after open for hotplug. */
+		snprintf(path, sizeof(path), "/sys/class/input/event%d/device/name", i);
+		FILE *info = fopen(path, "r");
+		if (!info) continue;
+		int found = fgets(name, sizeof(name), info) != NULL;
+		fclose(info);
+		name[strcspn(name, "\n")] = 0;
+		if (!found || !wireless_pad(name)) continue;
 		snprintf(path, sizeof(path), "/dev/input/event%d", i);
 		int fd = open(path, O_RDONLY | O_NONBLOCK | O_CLOEXEC);
 		if (fd < 0) continue;
@@ -45,16 +56,35 @@ static void pad_menu_changes(unsigned changed, unsigned held)
 	}
 }
 
+/* Pick up a newly connected controller on the next input poll. Keep a
+ * fallback for devtmpfs races and kernels without inotify. Only check the
+ * nonblocking watch while disconnected. */
+static int pad_scan_due(Uint32 now)
+{
+	static int watch = -2;
+	static Uint32 retry;
+	if (watch == -2) {
+		watch = inotify_init1(IN_NONBLOCK | IN_CLOEXEC);
+		if (watch >= 0 && inotify_add_watch(watch, "/dev/input",
+		    IN_CREATE | IN_MOVED_TO | IN_ATTRIB) < 0) {
+			close(watch);
+			watch = -1;
+		}
+	}
+	char events[1024];
+	int changed = watch >= 0 && read(watch, events, sizeof(events)) > 0;
+	if (!changed && retry && (Sint32)(now - retry) < 0) return 0;
+	retry = now + 1000;
+	return 1;
+}
+
 static unsigned read_pad(int menu)
 {
 	static struct gamepad pad;
 	static int fd = -1;
-	static Uint32 retry;
 	if (fd < 0) {
-		Uint32 now = SDL_GetTicks();
-		if (retry && (Sint32)(now - retry) < 0) return 0;
+		if (!pad_scan_due(SDL_GetTicks())) return 0;
 		fd = open_pad(&pad);
-		retry = now + 1000;
 		if (fd < 0) return 0;
 	}
 

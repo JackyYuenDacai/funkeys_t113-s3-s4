@@ -122,7 +122,7 @@ Open **Settings** to manage connections, controls, appearance and power.
   characters. Successful connections save through wpa_supplicant. Select
   a saved network to reconnect, disconnect or forget it.
 - **Bluetooth** controls the adapter and scans using BlueZ. Put the peripheral
-  in pairing mode, choose **Scan**, select it and choose **Pair and connect**.
+  in pairing mode, choose **Scan**, select it and choose **Pair and trust**.
   When BlueZ requests a code or confirmation, check the name and address
   on the prompt before continuing.
   - For a PIN, enter the device's code including any leading zeros. Use
@@ -137,8 +137,10 @@ Open **Settings** to manage connections, controls, appearance and power.
   - BlueZ saves successful bonds. Choose **Connect** to reconnect or
     **Forget** to remove the bond. Startup restores the previous pairing
     mode after each attempt.
-  - Select a saved device and confirm **Trust device** only for a peripheral
-    you recognize. Trust allows the device to request connections.
+  - Startup trusts a newly paired device automatically so it can request
+    connections without prompting. Scanning and reconnecting leave trust
+    unchanged. Choose **Remove trust** or **Trust device** on a saved device
+    to change this permission.
     Turn on **Auto reconnect** separately to have Startup retry every
     30 seconds while outside connection settings. Startup skips blocked
     devices, and never initiates new pairing in the background.

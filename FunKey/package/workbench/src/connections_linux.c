@@ -499,11 +499,20 @@ static void bluetooth(const struct request *r, struct connections *out)
             bool restore;
             if (!begin_write(&restore)) { MSG("Cannot save pairing settings"); return; }
             paired = pair_device(bus, path, out);
+            if (paired) {
+                /* Only a new, locally requested bond gets automatic trust.
+                 * Revalidate its address and paired/blocked state through
+                 * the same path as manual trust before restoring read-only. */
+                struct request trust = {.service=BLUETOOTH, .op=TRUST_DEVICE,
+                                        .enable=true, .target=r->target};
+                trust.target.saved = true;
+                update_device(bus, &trust, out);
+            }
             end_write(restore, out);
         }
         if (r->op == DROP_LINK || r->op == JOIN)
             bt_pause(r->target.address, r->op == DROP_LINK && r->target.auto_connect);
-        if (r->op == JOIN && paired && !action(bus, path, DEVICE, "Connect", NULL))
+        if (r->op == JOIN && paired && !action(bus, path, DEVICE, "Connect", NULL) && !*out->message)
             MSG("Paired. Could not open a device profile.");
         if (r->op == DROP_LINK && !action(bus, path, DEVICE, "Disconnect", NULL))
             MSG("Disconnect failed");

@@ -361,9 +361,9 @@ void connections_view(struct view *v)
     } else if (screen == DETAILS) {
         SET(v->subtitle, "%.48s", p->name);
         const char *action = p->connected ? "Disconnect" : p->saved ? "Connect" :
-            !wifi ? "Pair and connect" : p->security == OPEN ? "Join open network" :
+            !wifi ? "Pair and trust" : p->security == OPEN ? "Join open network" :
             p->security == PSK ? "Enter password" : "Unsupported network";
-        card(v, 0, GI_PLAY, action, wifi || p->saved ? p->address : "Follow the pairing prompts on both devices");
+        card(v, 0, GI_PLAY, action, wifi || p->saved ? p->address : "Allow connections without prompting");
         if (!wifi && p->saved) {
             card(v, 1, p->trusted ? GI_CHECK : GI_LAYER, p->trusted ? "Remove trust" : "Trust device",
                  p->trusted ? "Also turns off auto reconnect" : "Allow service connections without prompting");

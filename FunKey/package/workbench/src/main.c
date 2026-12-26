@@ -376,6 +376,25 @@ static void attach_pad(int fd, struct gamepad *pad)
             controller_axis(fd, i, pad_normalize(&pad->axis[i], pad->axis[i].value));
 }
 
+/* Avoid evdev's blocking close on unrelated nodes when a controller
+ * appears. Retain capability probing for unknown or unreadable devices. */
+static bool auxiliary_input(const char *event)
+{
+    char path[96], name[128];
+    int n = snprintf(path, sizeof(path), "/sys/class/input/%s/device/name", event);
+    if (n < 0 || n >= (int)sizeof(path)) return false;
+    FILE *info = fopen(path, "r");
+    if (!info) return false;
+    bool read_name = fgets(name, sizeof(name), info) != NULL;
+    fclose(info);
+    if (!read_name) return false;
+    name[strcspn(name, "\n")] = 0;
+    return !strcmp(name, "audiocodec sunxi Audio Jack") ||
+           !strcmp(name, "sunxi-keyboard") ||
+           !strcmp(name, "Wireless Controller Touchpad") ||
+           !strcmp(name, "Wireless Controller Motion Sensors");
+}
+
 static int scan_inputs(struct pollfd *inputs, int n)
 {
     DIR *dir = opendir("/dev/input");
@@ -389,7 +408,7 @@ static int scan_inputs(struct pollfd *inputs, int n)
         if (fstatat(dirfd(dir), entry->d_name, &st, 0) || !S_ISCHR(st.st_mode)) continue;
         int i = 0;
         while (i < n && (fstat(inputs[i].fd, &current) || current.st_rdev != st.st_rdev)) i++;
-        if (i < n) continue;
+        if (i < n || auxiliary_input(entry->d_name)) continue;
         int fd = openat(dirfd(dir), entry->d_name, O_RDONLY | O_NONBLOCK | O_CLOEXEC);
         if (fd < 0)
             continue;
