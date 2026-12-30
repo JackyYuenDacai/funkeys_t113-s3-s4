@@ -1,0 +1,37 @@
+Avoid an implicit declaration of basename on musl. Keep the core
+path read-only and use the actual zip member suffix for mkstemps.
+
+--- a/core.c
++++ b/core.c
+@@ -704,8 +704,8 @@
+ void core_extract_name(const char* core_file, char *buf, size_t len) {
+ 	char *suffix = NULL;
+ 
+-	strncpy(buf, basename(core_file), MAX_PATH);
+-	buf[len - 1] = 0;
++	const char *slash = strrchr(core_file, '/');
++	snprintf(buf, len, "%s", slash ? slash + 1 : core_file);
+ 
+ 	suffix = strrchr(buf, '_');
+ 	if (suffix && !strcmp(suffix, "_libretro.so"))
+--- a/unzip.c
++++ b/unzip.c
+@@ -1,3 +1,4 @@
++#include <libgen.h>
+ #include <stdbool.h>
+ #include <stdint.h>
+ #include <stdlib.h>
+@@ -162,9 +163,11 @@
+ 
+ 	if (!find_entry(zip, extensions, &info)) {
+ 		int fd = 0;
+-		snprintf(filename, len, "/tmp/pa-XXXXXX%s", basename(info.filename));
++		const char *base = basename(info.filename);
++		int count = snprintf(filename, len, "/tmp/pa-XXXXXX%s", base);
++		if (count < 0 || (size_t)count >= len) return -1;
+ 
+-		fd = mkstemps(filename, strlen(info.filename));
++		fd = mkstemps(filename, strlen(base));
+ 		dest = fdopen(fd, "w");
+ 
+ 		if (!dest) {

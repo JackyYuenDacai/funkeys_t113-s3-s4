@@ -48,6 +48,7 @@ static void choose(const char *title, int slot, int row)
     games_key(WB_A);
     struct view v = {0};
     games_view(&v);
+    assert(!strstr(v.hint, "Paused?")); /* FB Alpha checkpoints keep the navigation hint. */
     if (!slot) {
         assert(!strcmp(v.lines[0], "Play") && v.cards[0].icon == GI_WARN);
         assert(!strcmp(v.lines[1], "Choose emulator"));
@@ -73,6 +74,27 @@ static void choose(const char *title, int slot, int row)
     assert(v.loading && !strcmp(v.lines[0], "mslug2"));
     assert(!strcmp(v.hint, slot > 0 ? "Restoring checkpoint" : "Starting new game"));
     assert(!games_run());
+    games_leave();
+}
+
+static void nes_resume(void)
+{
+    games_enter();
+    assert(!shelf_recent("nes", "Demo.nes", "lr-fceumm"));
+    games_open_recent();
+    games_key(WB_A);
+    struct view v = {0};
+    games_view(&v);
+    assert(!strcmp(v.lines[0], "Continue"));
+    assert(strstr(v.cards[0].detail, "Save slot 3") && strchr(v.cards[0].detail, ':'));
+    assert(strstr(v.hint, "Paused? Press Start or DS4 Options"));
+    games_key(WB_DOWN);
+    games_key(WB_DOWN);
+    games_view(&v);
+    assert(!strcmp(v.lines[v.selected], "Start new game") && !strstr(v.hint, "Paused?"));
+    games_tap(0);
+    games_view(&v);
+    assert(v.loading && strstr(v.hint, "Restoring checkpoint") && strstr(v.hint, "DS4 Options"));
     games_leave();
 }
 
@@ -142,17 +164,21 @@ int main(void)
         "mock-sd/mnt/Game Boy", "mock-sd/mnt/Game Boy Color",
         "mock-sd/mnt/FunKey", "mock-sd/mnt/FunKey/.sdlretro",
         "mock-sd/mnt/FunKey/.sdlretro/cores", "mock-sd/mnt/FunKey/.picoarch",
-        "mock-sd/mnt/FunKey/.picoarch/data", BASE};
+        "mock-sd/mnt/FunKey/.picoarch/data", BASE,
+        "mock-sd/mnt/NES", "mock-sd/mnt/FunKey/.picoarch/data/fceumm"};
     const char *files[] = {"mock-sd/usr/games/picoarch",
         "mock-sd/mnt/FunKey/.sdlretro/cores/fbalpha2012_libretro.so",
         BASE "/mslug2.st99", BASE "/mslug2.st2", BASE "/mslug2.st99.bmp",
-        BASE "/mslug2.fs", BASE "/mslug.st0", BASE "/mslug2.st1"};
+        BASE "/mslug2.fs", BASE "/mslug.st0", BASE "/mslug2.st1",
+        "mock-sd/mnt/NES/Demo.nes", "mock-sd/mnt/FunKey/.sdlretro/cores/fceumm_libretro.so",
+        "mock-sd/mnt/FunKey/.picoarch/data/fceumm/Demo.st2"};
     for (size_t i=0; i<sizeof(dirs)/sizeof(*dirs); ++i) assert(!make_dir(dirs[i]));
     for (size_t i=0; i<sizeof(files)/sizeof(*files); ++i) write_file(files[i], i == 7);
     write_file(LIBRARY TITLE, false);
     choose(TITLE,100,0);
     choose(TITLE,3,1);
     choose(TITLE,-1,2);
+    nes_resume();
     collisions();
     for (size_t i=0; i<sizeof(files)/sizeof(*files); ++i) assert(!unlink(files[i]));
     for (size_t i=sizeof(dirs)/sizeof(*dirs); i; --i) assert(!drop_dir(dirs[i-1]));

@@ -361,6 +361,79 @@ static void power_menu(void)
     wb_shutdown();
 }
 
+static void pico_menu(void)
+{
+    wb_init();
+    wb_pico_menu(true, 0);
+    assert(render_row_at(820,445)<0); /* Cannot load an empty slot. */
+    wb_tap(820,445);
+    assert(!wb_done() && !wb_pico_action());
+    int before = picture_level();
+    wb_tap(950,750); wb_tap(100,750); /* Volume */
+    wb_tap(950,870);
+    assert(picture_level()>before);
+    wb_tap(100,870);
+    assert(picture_level()==before);
+    press(WB_B);
+    assert(wb_done() && !wb_pico_action() && !wb_native_requested() && !wb_return_requested());
+    wb_shutdown();
+
+    for (int i=0; i<9; ++i) {
+        wb_init();
+        wb_pico_menu(true, 0);
+        wb_tap(80+i*115,620);
+        assert(!wb_done() && !wb_pico_action());
+        wb_tap(220,445); /* Empty slot can be saved immediately. */
+        assert(wb_done() && wb_pico_action()==10+i && !wb_native_requested());
+        wb_shutdown();
+    }
+
+    wb_init();
+    wb_pico_menu(true, 1);
+    press(WB_DOWN); press(WB_A); /* Overwrite */
+    press(WB_A); /* Defaults to Cancel. */
+    assert(!wb_done() && !wb_pico_action());
+    press(WB_A); press(WB_RIGHT); press(WB_A);
+    assert(wb_done() && wb_pico_action()==10);
+    wb_shutdown();
+
+    wb_init();
+    wb_pico_menu(true, 1 << 8);
+    press(WB_DOWN); press(WB_DOWN); press(WB_LEFT); /* Wrap to slot 9. */
+    press(WB_A);
+    assert(render_row_at(820,445)==PICO_LOAD);
+    wb_tap(820,445); wb_tap(820,445); /* No click-through to confirm. */
+    assert(!wb_done() && !wb_pico_action());
+    press(WB_RIGHT); press(WB_B);
+    assert(!wb_done() && !wb_pico_action());
+    press(WB_A); press(WB_RIGHT); press(WB_A);
+    assert(wb_done() && wb_pico_action()==28 && !wb_return_requested());
+    wb_shutdown();
+
+    wb_init();
+    wb_pico_menu(true, -1);
+    assert(render_row_at(320,445)<0 && render_row_at(540,620)<0);
+    press(WB_UP); press(WB_LEFT); press(WB_A); /* Restart */
+    press(WB_A);
+    assert(!wb_done() && !wb_pico_action());
+    press(WB_A); press(WB_RIGHT); press(WB_A);
+    assert(wb_done() && wb_pico_action()==30 && !wb_return_requested() && !restarts);
+    wb_shutdown();
+
+    for (int home=0; home<=1; ++home) {
+        wb_init();
+        wb_pico_menu(home, 1);
+        wb_shortcut('H');
+        press(WB_A);
+        assert(!wb_done() && !wb_return_requested());
+        wb_tap(840,1010); wb_tap(840,1010);
+        assert(!wb_done() && !wb_return_requested());
+        wb_tap(840,612);
+        assert(wb_done() && wb_return_requested() && !wb_native_requested() && !wb_pico_action());
+        wb_shutdown();
+    }
+}
+
 int main(int argc, char **argv)
 {
     lv_disp_drv_t drv;
@@ -606,6 +679,7 @@ int main(int argc, char **argv)
     press(WB_RIGHT); press(WB_A);
     assert(wb_done() && wb_return_requested());
     wb_shutdown();
+    pico_menu();
     power_menu();
     lv_mem_monitor_t mem;
     lv_mem_monitor(&mem);

@@ -434,6 +434,20 @@ static lv_area_t action_area(int i)
     } else if(current==PAGE_POWER && i<3) {
         return rect(28+i*348,324,328,392);
     } else if(current==PAGE_QUICK) {
+        if (model.pico_menu) {
+            bool slots = model.pico_mask >= 0;
+            if (i == PICO_RESTART || i == PICO_EXIT)
+                return rect(i == PICO_RESTART ? 28 : 550, slots ? 951 : 792, 502, slots ? 127 : 237);
+            if (slots) {
+                if (!i) return rect(28,267,1024,114);
+                if (i <= 4) return rect(i%2 ? 28 : 878,686+(i-1)/2*132,174,116);
+                /* Keep both state buttons clear of the confirmation targets. */
+                if (i == PICO_SAVE || i == PICO_LOAD) return rect(i == PICO_SAVE ? 28 : 550,396,502,104);
+                if (i >= PICO_SLOT && i < PICO_SLOT + PICO_SLOTS)
+                    return rect(29+(i-PICO_SLOT)*115,574,102,96);
+            }
+            if (i > 4) return rect(-2,-2,1,1);
+        }
         if (!i) return rect(28,267,1024,154);
         if (i<=4) return rect(i%2 ? 28 : 878,446+(i-1)/2*173,174,149);
         int n=shortcuts();
@@ -465,6 +479,13 @@ int render_tile_at(int x, int y)
 
 int render_row_at(int x,int y)
 {
+    if (current==PAGE_QUICK && model.pico_menu) {
+        for (int i=0; i<PICO_SLOT + PICO_SLOTS; ++i) {
+            if (i==PICO_LOAD && !(model.pico_mask & (1 << model.pico_slot))) continue;
+            if (inside(action_area(i),x,y)) return i;
+        }
+        return -1;
+    }
     int n=current==PAGE_POWER ? CONFIRM_ROW+1 : current==PAGE_QUICK ? 8 :
           current==PAGE_TOOLS ? TOOL_COUNT : current==PAGE_SETTINGS ? WB_ROWS : current==PAGE_APPEARANCE ? MOTION_ROW+1 :
           current==PAGE_GESTURES ? 7 : current==PAGE_SOUNDS ? 5 : 0;
@@ -784,22 +805,24 @@ static unsigned icon_color(enum game_icon icon)
 
 static void decision(void)
 {
-    bool exit_game=model.dialog==DIALOG_EXIT, restart=model.dialog==DIALOG_RESTART;
-    int yes=exit_game ? 1 : CONFIRM_ROW;
-    enum icon symbol=exit_game ? HOME : restart ? RELOAD : SHUTDOWN;
-    unsigned color=restart ? SKY : colors->red;
+    bool game=current==PAGE_QUICK;
+    bool restart=model.dialog==DIALOG_RESTART || model.dialog==DIALOG_RESET_GAME;
+    int yes=game ? 1 : CONFIRM_ROW;
+    enum icon symbol=model.dialog==DIALOG_EXIT ? HOME : restart ? RELOAD :
+        model.dialog==DIALOG_OVERWRITE ? SAVE : model.dialog==DIALOG_LOAD ? FOLDER : SHUTDOWN;
+    unsigned color=restart || model.dialog==DIALOG_LOAD ? SKY : colors->red;
     if(model.selected<0) {
         icon(symbol,540,604,260,color,NAVY);
         return;
     }
-    icon(symbol,540,exit_game ? 372 : 509,exit_game ? 154 : 254,color,NAVY);
+    icon(symbol,540,game ? 372 : 509,game ? 154 : 254,color,NAVY);
     for(int i=0;i<=yes;i+=yes) {
         lv_area_t a=action_area(i);
         unsigned c=i ? color : MINT;
         bool active=model.selected==i;
         panel(a,c,active);
         icon(i ? symbol : CROSS,a.x1+251,a.y1+77,94,active ? NAVY : c,active ? c : TILE);
-        text(a.x1+18,a.y1+163,466,i && exit_game ? "Exit game" : model.lines[i],
+        text(a.x1+18,a.y1+163,466,i && model.dialog==DIALOG_EXIT ? "Exit game" : model.lines[i],
              &lv_font_montserrat_40,active ? NAVY : WHITE,LV_TEXT_ALIGN_CENTER);
     }
 }
@@ -831,15 +854,49 @@ static void power_screen(void)
     text(760,1019,236,model.lines[AUTO_SLEEP],&lv_font_montserrat_40,timer ? NAVY : MINT,LV_TEXT_ALIGN_RIGHT);
 }
 
+static void pico_buttons(void)
+{
+    const enum icon icons[] = {SAVE, FOLDER, RELOAD, HOME};
+    const unsigned accents[] = {LILAC, SKY, GOLD, PEACH};
+    bool slots = model.pico_mask >= 0;
+    for (int i = slots ? PICO_SAVE : PICO_RESTART; i <= PICO_EXIT; ++i) {
+        lv_area_t a = action_area(i);
+        bool active = i == model.selected;
+        bool disabled = i == PICO_LOAD && !(model.pico_mask & (1 << model.pico_slot));
+        unsigned c = disabled ? FAINT : accents[i-PICO_SAVE];
+        int y = a.y1 + lv_area_get_height(&a)/2;
+        panel(a,c,active);
+        icon(icons[i-PICO_SAVE],a.x1+66,y,68,active ? NAVY : c,active ? c : TILE);
+        text(a.x1+121,y,358,model.lines[i],&lv_font_montserrat_32,
+             active ? NAVY : disabled ? FAINT : WHITE,LV_TEXT_ALIGN_LEFT);
+    }
+    if (!slots) return;
+    text(42,537,520,"Save slots",&lv_font_montserrat_32,WHITE,LV_TEXT_ALIGN_LEFT);
+    box(904,531,12,12,6,MINT);
+    text(930,537,120,"Saved",&lv_font_montserrat_28,FAINT,LV_TEXT_ALIGN_LEFT);
+    for (int n = 0; n < PICO_SLOTS; ++n) {
+        lv_area_t a = action_area(PICO_SLOT+n);
+        bool selected = model.pico_slot == n;
+        bool occupied = model.pico_mask & (1 << n);
+        char digit[2] = {(char)('1'+n), 0};
+        panel(a,model.selected == PICO_SLOT+n ? MINT : LILAC,selected);
+        text(a.x1,a.y1+39,102,digit,&lv_font_montserrat_40,
+             selected ? NAVY : occupied ? WHITE : FAINT,LV_TEXT_ALIGN_CENTER);
+        if (occupied) box(a.x1+45,a.y1+65,12,12,6,selected ? NAVY : MINT);
+    }
+}
+
 static void quick_screen(void)
 {
     bool resume=model.selected==0;
-    panel(action_area(0),MINT,resume);
-    icon(PLAY,399,343,73,resume ? NAVY : MINT,resume ? MINT : TILE);
-    text(460,344,442,model.lines[0],&lv_font_montserrat_48,resume ? NAVY : WHITE,LV_TEXT_ALIGN_LEFT);
+    lv_area_t play=action_area(0);
+    int center=(play.y1+play.y2)/2;
+    panel(play,MINT,resume);
+    icon(PLAY,399,center,73,resume ? NAVY : MINT,resume ? MINT : TILE);
+    text(460,center+1,442,model.lines[0],&lv_font_montserrat_48,resume ? NAVY : WHITE,LV_TEXT_ALIGN_LEFT);
     for(int i=1;i<=4;i++) {
         lv_area_t a=action_area(i);
-        int y=a.y1+74;
+        int y=(a.y1+a.y2)/2;
         bool active=i==model.selected;
         unsigned c=i<3 ? SKY : GOLD;
         panel(a,c,active);
@@ -848,13 +905,14 @@ static void quick_screen(void)
             int value=i==1 ? model.volume : model.brightness;
             char level[12]="--";
             if(value>=0) snprintf(level,sizeof level,"%d%%",value);
-            panel(rect(218,a.y1,644,149),c,false);
+            panel(rect(218,a.y1,644,lv_area_get_height(&a)),c,false);
             icon(i==1 ? SOUND : SUN,297,y,87,c,TILE);
             text(688,y,146,level,&lv_font_montserrat_32,WHITE,LV_TEXT_ALIGN_RIGHT);
             box(369,y-12,307,24,12,NAVY);
             if(value>0) box(369,y-12,307*value/100,24,12,c);
         }
     }
+    if (model.pico_menu) { pico_buttons(); return; }
     enum icon icons[]={SLIDERS,HOME,SHUTDOWN};
     if(model.in_game) icons[0]=model.legacy_menu ? PAD : HOME;
     for(int i=5;i<5+shortcuts();i++) {
@@ -1192,7 +1250,8 @@ void render_view(enum page page, const struct view *v, int battery)
             lv_obj_invalidate_area(screen,&a);
         }
     } else if (page==PAGE_POWER || page==PAGE_QUICK || page==PAGE_SETTINGS || page==PAGE_TOOLS) {
-        if(model.in_game!=v->in_game ||
+        if(model.in_game!=v->in_game || model.pico_menu!=v->pico_menu ||
+           model.pico_mask!=v->pico_mask || model.pico_slot!=v->pico_slot ||
            model.legacy_menu!=v->legacy_menu || memcmp(v->lines,model.lines,sizeof(v->lines)))
             lv_obj_invalidate(screen);
         else if (model.selected!=v->selected) {
@@ -1204,8 +1263,9 @@ void render_view(enum page page, const struct view *v, int battery)
             lv_obj_invalidate_area(screen,&a);
             lv_obj_invalidate_area(screen,&b);
         }
-        if (page==PAGE_QUICK && (v->brightness!=model.brightness || v->volume!=model.volume)) {
-            lv_area_t meters=rect(218,446,644,322);
+        if (page==PAGE_QUICK && !v->dialog && (v->brightness!=model.brightness || v->volume!=model.volume)) {
+            lv_area_t top=action_area(1), bottom=action_area(3);
+            lv_area_t meters=rect(218,top.y1,644,bottom.y2-top.y1+1);
             lv_obj_invalidate_area(screen,&meters);
         }
     } else if (page == PAGE_BATTERY) {

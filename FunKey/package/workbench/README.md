@@ -251,24 +251,29 @@ the gesture to return. A three-minute limit automatically resumes the
 game if the menu is left open. Sound effects are suppressed while the
 game owns the audio device. A brief audio gap can occur on resume.
 
-For games launched by T113Boy, choose **Return to startup** and then
-**Exit game and return** to go straight to the home tiles. With buttons,
-press Up from Resume, A, Down, A. Save first since unsaved progress can
-be lost. **Cancel** is selected initially. B cancels the confirmation,
-and repeating the gesture resumes the game. A normal exit through the
-emulator's own menu still goes back to the game browser.
+In PicoArch games, the onboard **Menu** button, the DS4 **PS** button and
+the system gesture all open the same T113Boy panel. Use **Resume** to play
+or adjust the volume and brightness without leaving the game.
+
+1. Press Down twice from **Resume**, then Left or Right to choose a slot
+   from 1 to 9. You can also tap a numbered slot.
+2. Choose **Save state** or **Load state**. Loading requires an occupied
+   slot. Confirm before replacing a save, loading a state or restarting.
+   Games without checkpoint support hide the slot controls.
+3. Choose **Return to startup** and confirm to go back to the home tiles.
+   A standalone PicoArch session offers **Exit game** instead. **Cancel**
+   is selected initially. Press B to cancel a confirmation.
 
 The gesture service checks the active PID recorded by the game launcher.
 A supervisor pauses the recognized process, saves the visible pixels
 and restores them before resuming the process, including on a menu crash.
 A missing PID, an exclusive touch grab or a different video mode can
-prevent the menu from opening. **Emulator menu** sends the original Q
-shortcut for emulator-specific operations. Physical menu keys retain
-their original mappings.
+prevent the menu from opening. **Emulator menu** remains available for
+older standalone emulators with their own controls.
 
 | Program | Original menu implementation | Gesture handling |
 | --- | --- | --- |
-| PicoArch and all cores launched through it | `funkey/fk_menu.c` | Shared menu with native shortcut |
+| PicoArch and all cores launched through it | T113Boy game panel | Shared menu only |
 | gpSP | `menu.c` | Shared menu with native shortcut |
 | GnuBoy | `sys/sdl/sdl-menu.c` | Shared menu with native shortcut |
 | FCEUX | `src/drivers/dingux-sdl/menu.cpp` | Shared menu with native shortcut |
@@ -385,6 +390,11 @@ checkpoint or, if absent, its newest manual state. **Browse saves** lists
 the checkpoint and individual slots. **Start new game** skips loading a
 state and keeps in-game saves. Games without matching states show **Play**.
 
+NES checkpoints preserve the game's own pause state. If **Continue**
+restores a still picture, press **Start** or DS4 **Options** once. If that
+works, save to a free slot. For an offline copy, see
+[Recover a paused NES checkpoint](NES-RECOVERY.md).
+
 New PicoArch checkpoints use a `rom-…` folder under the core's save
 directory. Its name depends on the full ROM path, including the system,
 subfolders and extension. Moving or renaming the ROM changes this folder.
@@ -394,7 +404,7 @@ you and leaves those slots untouched. PicoArch writes separate checkpoints
 for each ROM. In-game SRAM and RTC file locations are unchanged.
 
 When building from an existing Buildroot output tree, clean the PicoArch
-package first so patch `0025` applies. Rebuild both PicoArch and Startup
+package first so the checkpoint and menu patches apply. Rebuild both PicoArch and Startup
 before installing the update.
 
 On the T113, **Hardware scaling** is enabled by default. In **Scaled**

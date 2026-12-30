@@ -1,0 +1,244 @@
+Use T113Boy's game overlay for Menu/PS, save-state commands and reset.
+Keep the emulator's existing display and normal SIGTERM cleanup active.
+Direct launches use the existing automatic checkpoint without a second UI.
+
+--- a/main.c
++++ b/main.c
+@@ -110,20 +110,10 @@
+ 	*name = '\0';
+ 	return -1;
+ }
+-static void showload(void)
+-{
+-    SDL_Surface *img_loading = IMG_Load("/usr/games/menu_resources/loading.png");
+-    if(!img_loading) {
+-        printf("ERROR IMG_Load: %s\n", IMG_GetError());
+-    }
+-	SDL_Surface *screen = SDL_GetVideoSurface();
+-	SDL_Rect pos_arrow_bottom;
+-	pos_arrow_bottom.x = (screen->w - img_loading->w) / 2;
+-	pos_arrow_bottom.y = (screen->h - img_loading->h) / 2;
+-	SDL_BlitSurface(img_loading, NULL, screen, &pos_arrow_bottom);
+-	SDL_Flip(screen);
+-	SDL_FreeSurface(img_loading);
+-}
++
++#ifdef FUNKEY_S
++#include "t113_menu.h"
++#endif
+ 
+ static int png_write_rgb565(const uint16_t *buf, png_structp png_ptr, int w, int h) {
+ 	png_byte *row_pointer = calloc(w * 3, sizeof(png_byte));
+@@ -412,8 +402,10 @@
+ 	case EACTION_NONE:
+ 		break;
+ 	case EACTION_MENU:
++#ifdef FUNKEY_S
++		t113_menu_open();
++#else
+ 		plat_video_close();
+-		showload();
+ 		toggle_fast_forward(1); /* Force FF off */
+ 		sram_write();
+ 		rtc_write();
+@@ -450,28 +442,12 @@
+ 		else {
+ 			menu_loop();
+ 		}
+-#elif defined(FUNKEY_S)
+-		{
+-			SDL_Surface *screen = SDL_GetVideoSurface();
+-			int return_code = FK_RunMenu(screen);
+-
+-			if (return_code == MENU_RETURN_MENU) {
+-				menu_loop();
+-			} else if (return_code == MENU_RETURN_EXIT) {
+-				should_quit = 1;
+-			}
+-
+-			// release that menu key
+-			SDL_Event sdlevent;
+-			sdlevent.type = SDL_KEYUP;
+-			sdlevent.key.keysym.sym = SDLK_q;
+-			SDL_PushEvent(&sdlevent);
+-		}
+ #else
+ 		menu_loop();
+ #endif
+ 		need_full_clear = 1;
+ 		in_menu = false;
++#endif
+ 		break;
+ 	case EACTION_TOGGLE_HUD:
+ 		show_hud = !show_hud;
+@@ -480,6 +456,9 @@
+ 		break;
+ 	case EACTION_SAVE_STATE:
+ 		state_write();
++#ifdef FUNKEY_S
++		t113_menu_slots();
++#endif
+ 		break;
+ 	case EACTION_LOAD_STATE:
+ 		state_read();
+@@ -777,18 +756,6 @@
+ 	}
+ 	core_load();
+ 
+-#ifdef FUNKEY_S
+-	if (IMG_Init(IMG_INIT_JPG | IMG_INIT_PNG | IMG_INIT_TIF | IMG_INIT_WEBP) == 0) {
+-		PA_ERROR("Error initializing SDL_Image\n");
+-		quit(-1);
+-	}
+-
+-	if (TTF_Init() == -1) {
+-		PA_ERROR("Error initializing SDL_ttf\n");
+-		quit(-1);
+-	}
+-#endif
+-
+ 	int load_result = core_load_content(content);
+ 	if (masked)
+ 		pthread_sigmask(SIG_SETMASK, &previous, NULL);
+@@ -822,21 +789,18 @@
+ 	}
+ 
+ #ifdef FUNKEY_S
+-	FK_InitMenu();
+ 	const char *launch = getenv("PICOARCH_START_SLOT");
+-	if (launch) {
+-		int result = startup_checkpoint(launch);
+-		unsetenv("PICOARCH_START_SLOT");
+-		if (result < 0) {
+-			/* Do not autosave or flush SRAM after a failed load. */
+-			plat_finish();
+-			return 42;
+-		}
+-		instant_play = false;
+-		remove_config(CONFIG_TYPE_AUTO);
+-	} else {
+-		FK_Resume();
+-	}
++	int result = launch ? startup_checkpoint(launch) : FK_Resume();
++	unsetenv("PICOARCH_START_SLOT");
++	if (result < 0) {
++		/* Do not autosave or flush SRAM after a failed load. */
++		PA_ERROR("Could not load checkpoint\n");
++		plat_finish();
++		return 42;
++	}
++	instant_play = false;
++	remove_config(CONFIG_TYPE_AUTO);
++	t113_menu_init();
+ 	FK_InitInstantPlay(argc, argv);
+ #endif
+ 
+@@ -844,10 +808,14 @@
+ 		count_fps();
+ 		adjust_audio();
+ 		core_run_frame();
++#ifdef FUNKEY_S
++		t113_menu_step();
++#endif
+ 		perform_emu_action();
+ #ifdef FUNKEY_S
+ 		if (should_suspend) {
+ 			toggle_fast_forward(1);
++			t113_menu_close();
+ 			FK_Suspend();
+ 		}
+ #endif
+@@ -861,10 +829,8 @@
+ 
+ void finish(void) {
+ #ifdef FUNKEY_S
++	t113_menu_close();
+ 	FK_Autosave();
+-	FK_EndMenu();
+-	TTF_Quit();
+-	IMG_Quit();
+ #endif
+ 
+ 	menu_finish();
+--- a/main.h
++++ b/main.h
+@@ -34,6 +34,7 @@
+ 
+ #ifdef FUNKEY_S
+ extern bool should_suspend;
++void t113_menu_filter(int *actions);
+ #endif
+ 
+ extern bool in_menu;
+--- a/core.c
++++ b/core.c
+@@ -672,6 +672,9 @@
+ 	int which = EACTION_NONE;
+ 
+ 	in_update(actions);
++#ifdef FUNKEY_S
++	t113_menu_filter(actions);
++#endif
+ 	emu_act = actions[IN_BINDTYPE_EMU];
+ 	if (emu_act) {
+ 		for (; !(emu_act & 1); emu_act >>= 1, which++)
+--- a/funkey/fk_instant_play.c
++++ b/funkey/fk_instant_play.c
+@@ -53,9 +53,6 @@
+     FILE *fp;
+ 
+     printf("Caught signal USR1(%d)\n", signal);
+-
+-    /* Exit menu if it was launched */
+-    FK_EndMenu();
+ 
+     /* Send command to cancel any previously scheduled powerdown */
+     fp = popen(SHELL_CMD_POWERDOWN_HANDLE, "r");
+@@ -140,29 +137,15 @@
+     }
+ }
+ 
+-void FK_Resume(void)
++int FK_Resume(void)
+ {
+-    char autosave_path[MAX_PATH];
++    const struct core_override *override = get_overrides();
++    if ((override && override->prevent_resume) || !state_exists(AUTOSAVE_SLOT))
++        return 0;
+ 
+-    state_file_name(autosave_path, MAX_PATH, AUTOSAVE_SLOT);
+-    if (access(autosave_path, F_OK) == 0) {
+-        if (instant_play) {
+-            resume_slot = AUTOSAVE_SLOT;
+-        } else {
+-            SDL_Surface *screen = SDL_GetVideoSurface();
+-            int resume = FK_RunResumeMenu(screen);
+-            if (resume == RESUME_YES) {
+-                resume_slot = AUTOSAVE_SLOT;
+-            }
+-            plat_video_menu_leave();
+-        }
+-    }
+-
+-    instant_play = false;
+-    state_resume();
+-
+-    remove(autosave_path);
+-    remove_config(CONFIG_TYPE_AUTO);
++    /* Do not remove the last good autosave. state_write replaces it
++     * atomically on a normal exit, even for Instant Play launches. */
++    return startup_checkpoint("99");
+ }
+ 
+ void FK_InitInstantPlay(int argc, char **argv)
+--- a/funkey/fk_instant_play.h
++++ b/funkey/fk_instant_play.h
+@@ -43,7 +43,7 @@
+ extern void FK_InitInstantPlay(int argc, char **argv);
+ extern void FK_LoadNewGame(const char *fname);
+ extern void FK_Autosave(void);
+-extern void FK_Resume(void);
++extern int FK_Resume(void);
+ extern void FK_Suspend(void);
+ 
+ /* Ends C function definitions when using C++ */

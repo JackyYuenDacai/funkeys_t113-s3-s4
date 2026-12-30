@@ -635,4 +635,8 @@ void games_view(struct view *v)
         SET(v->hint, "%s", e->checkpoint > 0 ? "Restoring checkpoint" :
             e->checkpoint < 0 ? "Starting new game" : "Loading game");
     }
+    if (g.saves && (g.pending ? g.emus[g.emu].checkpoint > 0 : g.page == DETAILS && position() == 0) &&
+        !strcmp(g.emus[g.emu].id, "lr-fceumm"))
+        SET(v->hint, "%s    Paused? Press Start or DS4 Options",
+            g.pending ? "Restoring checkpoint" : "A Continue    B Back");
 }

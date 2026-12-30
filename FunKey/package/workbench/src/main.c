@@ -13,6 +13,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/ioctl.h>
+#include <sys/file.h>
 #include <sys/inotify.h>
 #include <sys/stat.h>
 #include <sys/mman.h>
@@ -623,6 +624,8 @@ static int game_overlay(struct pollfd *inputs, int count, bool returning)
     bool legacy;
     int game = overlay_target(&legacy);
     if (game <= 1 || overlay_pause(game)) return EXIT_FAILURE;
+    int slots = -1;
+    bool pico = overlay_pico(game, &slots);
     struct fb_var_screeninfo resume_crop = {0};
     int fd = open_fb(&resume_crop), result = EXIT_FAILURE;
     size_t row = PANEL_W * sizeof(lv_color_t);
@@ -645,11 +648,13 @@ static int game_overlay(struct pollfd *inputs, int count, bool returning)
             if (!lv_disp_drv_register(&driver)) _exit(EXIT_FAILURE);
             if (touch_fd >= 0) wb_enable_touch();
             wb_init();
-            wb_game_menu(legacy, overlay_can_return(game));
+            if (pico) wb_pico_menu(overlay_can_return(game), slots);
+            else wb_game_menu(legacy, overlay_can_return(game));
             if (returning) wb_shortcut('H');
             alarm(180);
             if (run(inputs, &count) != EXIT_SUCCESS) _exit(EXIT_FAILURE);
-            _exit(wb_return_requested() ? 3 : wb_native_requested() ? 2 : 0);
+            _exit(wb_return_requested() ? 3 : pico ? wb_pico_action() :
+                  wb_native_requested() ? 2 : 0);
         }
         if (menu > 0) {
             int status;
@@ -671,7 +676,15 @@ static int game_overlay(struct pollfd *inputs, int count, bool returning)
         close(fd);
     }
     if (!interrupted && result == 3) return overlay_return(game);
-    overlay_resume(game, !interrupted && result == 2);
+    if (pico) {
+        int command = !interrupted && result >= 10 ? result : 0;
+        if (!overlay_pico_command(game, command, slots)) {
+            if (command) overlay_pico_command(game, 0, slots);
+            fprintf(stderr, "Could not deliver PicoArch menu action\n");
+            result = EXIT_FAILURE;
+        } else if (command) result = EXIT_SUCCESS;
+    }
+    overlay_resume(game, !pico && !interrupted && result == 2);
     return result == 2 ? 0 : result;
 }
 
@@ -682,6 +695,12 @@ int main(int argc, char **argv)
     if (argc > 2 || (argc == 2 && !overlay)) {
         fprintf(stderr, "usage: %s [--game-menu|--return-menu]\n", argv[0]);
         return EXIT_FAILURE;
+    }
+    /* A gesture, battery warning and Menu button may coincide. Only one
+     * supervisor may pause the game and own the visible framebuffer. */
+    if (overlay) {
+        int lock = open("/run/t113boy-overlay.lock", O_CREAT | O_CLOEXEC | O_RDWR | O_NOFOLLOW, 0600);
+        if (lock < 0 || flock(lock, LOCK_EX | LOCK_NB)) return EXIT_FAILURE;
     }
     struct sigaction sa = {.sa_handler = stop};
     sigemptyset(&sa.sa_mask);

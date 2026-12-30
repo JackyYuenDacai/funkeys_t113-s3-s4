@@ -81,7 +81,9 @@ static struct {
     bool done, from_tools, resume, dirty;
     int utility, volume;
     bool quick, overlay, legacy, native;
-    bool can_return, confirm_exit, return_home;
+    bool can_return, return_home, pico;
+    enum dialog quick_dialog;
+    int pico_mask, pico_slot, pico_action, quick_origin;
     int quick_row, picture;
     char quick_message[WB_COLS], recent[WB_COLS];
     bool utility_storage, browser, idle_blank;
@@ -324,18 +326,40 @@ static void make_view(struct view *v)
     }
 }
 
+static bool pico_occupied(void)
+{
+    return state.pico_mask >= 0 && (state.pico_mask & (1 << state.pico_slot));
+}
+
+static void quick_confirmation(struct view *v)
+{
+    v->dialog = state.quick_dialog;
+    v->volume = state.volume;
+    v->selected = state.quick_row;
+    SET(v->lines[0], "Cancel");
+    SET(v->hint, "D-pad Move       A Select       B Cancel");
+    SET(v->subtitle, "Unsaved progress may be lost.");
+    if (v->dialog == DIALOG_OVERWRITE) {
+        SET(v->title, "Overwrite slot %d?", state.pico_slot + 1);
+        SET(v->subtitle, "This will replace the previous save in this slot.");
+        SET(v->lines[1], "Overwrite");
+    } else if (v->dialog == DIALOG_LOAD) {
+        SET(v->title, "Load slot %d?", state.pico_slot + 1);
+        SET(v->lines[1], "Load state");
+    } else if (v->dialog == DIALOG_RESET_GAME) {
+        SET(v->title, "Restart game?");
+        SET(v->lines[1], "Restart game");
+    } else {
+        SET(v->title, "%s", state.can_return ? "Return to startup?" : "Exit game?");
+        SET(v->lines[1], "%s", state.can_return ? "Exit game and return" : "Exit game");
+    }
+}
+
 static void refresh(void)
 {
     struct view v = {0};
-    if (state.confirm_exit) {
-        v.dialog = DIALOG_EXIT;
-        v.volume = state.volume;
-        v.selected = state.quick_row;
-        SET(v.title, "Return to startup?");
-        SET(v.subtitle, "Unsaved progress may be lost.");
-        SET(v.lines[0], "Cancel");
-        SET(v.lines[1], "Exit game and return");
-        SET(v.hint, "D-pad Move       A Select       B Cancel");
+    if (state.quick_dialog) {
+        quick_confirmation(&v);
     } else if (state.quick) {
         v.in_game = state.overlay;
         v.legacy_menu = state.legacy;
@@ -349,7 +373,20 @@ static void refresh(void)
         if (state.page == PAGE_MODBUS && modbus_busy())
             SET(v.subtitle, "Modbus polling active  /  Leave tool to stop");
         SET(v.lines[0], "Resume");
-        if (state.overlay) {
+        if (state.pico) {
+            v.pico_menu = true;
+            v.pico_slot = state.pico_slot;
+            v.pico_mask = state.pico_mask;
+            SET(v.title, "Game paused");
+            if (state.pico_mask >= 0) {
+                SET(v.subtitle, "Slot %d    /    %s", state.pico_slot + 1,
+                    pico_occupied() ? "Saved" : "Empty");
+                SET(v.lines[PICO_SAVE], "Save state");
+                SET(v.lines[PICO_LOAD], "Load state");
+            } else SET(v.subtitle, "Save states unavailable for this game");
+            SET(v.lines[PICO_RESTART], "Restart game");
+            SET(v.lines[PICO_EXIT], "%s", state.can_return ? "Return to startup" : "Exit game");
+        } else if (state.overlay) {
             if (state.legacy) SET(v.lines[5], "Emulator menu");
             if (state.can_return) SET(v.lines[5 + state.legacy], "Return to startup");
         } else {
@@ -358,7 +395,10 @@ static void refresh(void)
             SET(v.lines[7], "Power");
         }
         SET(v.lines[9], "%s", state.quick_message);
+        if (state.pico && *state.quick_message) SET(v.subtitle, "%s", state.quick_message);
         SET(v.hint, "D-pad Move       A Select       B Resume");
+        if (state.pico && state.quick_row >= PICO_SLOT)
+            SET(v.hint, "Left / right  Slot      A  %s      B  Resume", pico_occupied() ? "Select load" : "Select save");
     } else if (state.browser) {
         v.loading = true;
         SET(v.lines[0], "Web browser");
@@ -367,7 +407,7 @@ static void refresh(void)
     } else make_view(&v);
     v.controller_battery = state.controller_battery;
     v.low_battery = battery_low();
-    if (v.low_battery && state.quick && !state.confirm_exit)
+    if (v.low_battery && state.quick && !state.quick_dialog)
         SET(v.subtitle, "%s battery (%d%%)   Save now and connect power",
             state.battery <= 8 ? "Critical" : "Low", state.battery);
     render_view(state.quick ? PAGE_QUICK : state.page, &v, state.battery);
@@ -419,29 +459,103 @@ void wb_game_menu(bool legacy, bool can_return)
 bool wb_native_requested(void) { return state.native; }
 bool wb_return_requested(void) { return state.return_home; }
 
+void wb_pico_menu(bool can_return, int occupied_mask)
+{
+    state.pico = true;
+    state.pico_mask = occupied_mask;
+    wb_game_menu(false, can_return);
+}
+
+int wb_pico_action(void) { return state.pico_action; }
+
 static int quick_rows(void)
 {
-    if (state.confirm_exit) return 2;
+    if (state.quick_dialog) return 2;
+    if (state.pico) return state.pico_mask < 0 ? PICO_SLOT : PICO_SLOT + PICO_SLOTS;
     return state.overlay ? 5 + state.legacy + state.can_return : QUICK_ROWS;
+}
+
+static void quick_confirm(enum dialog dialog, int origin)
+{
+    state.quick_dialog = dialog;
+    state.quick_origin = origin;
+    state.quick_row = 0;
+}
+
+/* Vertical movement follows the visible rows. Keep the same column when
+ * moving between paired buttons, and skip unavailable state actions. */
+static void pico_move(enum key key)
+{
+    int row = state.quick_row;
+    bool states = state.pico_mask >= 0;
+    bool right = row && row < PICO_SLOT && !(row & 1);
+    if (key == WB_LEFT || key == WB_RIGHT) {
+        if (row >= PICO_SLOT) {
+            int d = key == WB_LEFT ? -1 : 1;
+            state.pico_slot = (state.pico_slot + d + PICO_SLOTS) % PICO_SLOTS;
+            row = PICO_SLOT + state.pico_slot;
+        } else if (row) row += right ? -1 : 1;
+    } else if (key == WB_DOWN) {
+        if (!row) row = states ? PICO_SAVE : 1;
+        else if (row >= PICO_SLOT) row = 1;
+        else if (row <= 2) row += 2;
+        else if (row <= 4) row = PICO_RESTART + right;
+        else if (row <= PICO_LOAD) row = PICO_SLOT + state.pico_slot;
+        else row = 0;
+    } else {
+        if (!row) row = PICO_EXIT;
+        else if (row >= PICO_SLOT) row = pico_occupied() ? PICO_LOAD : PICO_SAVE;
+        else if (row <= 2) row = states ? PICO_SLOT + state.pico_slot : 0;
+        else if (row <= 4) row -= 2;
+        else if (row <= PICO_LOAD) row = 0;
+        else row = 3 + right;
+    }
+    state.quick_row = row == PICO_LOAD && !pico_occupied() ? PICO_SAVE : row;
+}
+
+static void pico_select(void)
+{
+    int row = state.quick_row;
+    if (row == PICO_EXIT) quick_confirm(DIALOG_EXIT, row);
+    else if (row == PICO_RESTART) quick_confirm(DIALOG_RESET_GAME, row);
+    else if (state.pico_mask < 0) return;
+    else if (row >= PICO_SLOT) {
+        state.pico_slot = row - PICO_SLOT;
+        state.quick_row = pico_occupied() ? PICO_LOAD : PICO_SAVE;
+    } else if (row == PICO_LOAD) {
+        if (pico_occupied()) quick_confirm(DIALOG_LOAD, row);
+    } else if (row == PICO_SAVE) {
+        if (pico_occupied()) quick_confirm(DIALOG_OVERWRITE, row);
+        else {
+            state.pico_action = 10 + state.pico_slot;
+            state.done = true;
+        }
+    }
 }
 
 static void quick_key(enum key key)
 {
-    if (state.confirm_exit && (key == WB_B || key == WB_A)) {
-        if (key == WB_A && state.quick_row == 1)
-            state.return_home = state.done = true;
-        else {
-            state.confirm_exit = false;
-            state.quick_row = quick_rows() - 1;
+    if (state.pico) state.quick_message[0] = 0;
+    if (state.quick_dialog && (key == WB_B || key == WB_A)) {
+        if (key == WB_A && state.quick_row == 1) {
+            if (state.quick_dialog == DIALOG_EXIT) state.return_home = true;
+            else if (state.quick_dialog == DIALOG_OVERWRITE) state.pico_action = 10 + state.pico_slot;
+            else if (state.quick_dialog == DIALOG_LOAD) state.pico_action = 20 + state.pico_slot;
+            else if (state.quick_dialog == DIALOG_RESET_GAME) state.pico_action = 30;
+            state.done = true;
+        } else {
+            state.quick_dialog = DIALOG_NONE;
+            state.quick_row = state.quick_origin;
         }
     } else if (key == WB_B || (key == WB_A && !state.quick_row)) {
         if (state.overlay) state.done = true;
         else state.quick = false;
     }
     else if (key == WB_UP || key == WB_DOWN || key == WB_LEFT || key == WB_RIGHT) {
+        if (state.pico && !state.quick_dialog) { pico_move(key); return; }
         int row = state.quick_row, n = quick_rows();
         int d = key == WB_UP || key == WB_LEFT ? -1 : 1;
-        if (key == WB_LEFT || key == WB_RIGHT || state.confirm_exit)
+        if (key == WB_LEFT || key == WB_RIGHT || state.quick_dialog)
             state.quick_row = (row + d + n) % n;
         else if (!row) state.quick_row = d < 0 ? n-1 : 1;
         else if (row <= 4) {
@@ -457,11 +571,12 @@ static void quick_key(enum key key)
         if (value < 0) SET(state.quick_message, "Control unavailable");
         else if (state.quick_row <= 2) state.volume = value;
         else state.picture = value;
+    } else if (key == WB_A && state.pico) {
+        pico_select();
     } else if (key == WB_A && state.overlay) {
-        if (state.can_return && state.quick_row == quick_rows() - 1) {
-            state.confirm_exit = true;
-            state.quick_row = 0;
-        } else state.native = state.done = true;
+        if (state.can_return && state.quick_row == quick_rows() - 1)
+            quick_confirm(DIALOG_EXIT, state.quick_row);
+        else state.native = state.done = true;
     } else if (key == WB_A) {
         state.quick = state.from_tools = state.utility_storage = false;
         if (state.quick_row == 5) state.tile = HOME_SETTINGS;
@@ -479,9 +594,8 @@ void wb_shortcut(char command)
     if (command == 'I') return;
     motion_input();
     if (state.overlay) {
-        if (command == 'H' && state.can_return) {
-            state.confirm_exit = true;
-            state.quick_row = 0;
+        if (command == 'H' && (state.can_return || state.pico)) {
+            quick_confirm(DIALOG_EXIT, state.pico ? PICO_EXIT : 4 + state.legacy + state.can_return);
             refresh();
         }
         return;
