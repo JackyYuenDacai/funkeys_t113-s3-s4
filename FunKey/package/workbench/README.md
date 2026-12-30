@@ -435,6 +435,18 @@ cores because they execute native code. The catalog checks installed files
 and format compatibility. BIOS files and emulator dependencies still need
 to be present. No ROMs or emulator binaries are bundled with Workbench.
 
+### Metal Slug 2
+
+With **FB Alpha 2012**, press **Start** on the handheld or **Options** on
+the DS4 at the title screen. PicoArch enables the game's Free Play switch
+for `mslug2` by default. This leaves the combat buttons and other games
+unchanged. If a resumed game still asks for a coin, press **Select** or
+**Share**, release it, then press **Start** or **Options**.
+
+To use arcade credits on purpose, set
+`fbalpha2012_dipswitch_mslug2_Free_play = Off` in
+`/mnt/FunKey/.picoarch/data/fbalpha2012/mslug2.cfg` and start a fresh game.
+
 ### Nintendo DS
 
 Put `.nds` titles in `/mnt/NDS` and open **Games → Browse ROMs →

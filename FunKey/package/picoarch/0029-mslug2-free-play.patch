@@ -1,0 +1,16 @@
+Use the game's own Free Play switch so Start / DS4 Options works
+without inserting a coin first. FB Alpha includes the driver name
+in this key. Other games and explicit saved settings keep priority.
+
+--- a/overrides/fbalpha2012.h
++++ b/overrides/fbalpha2012.h
+@@ -50,5 +50,9 @@
+ 		.key = "fbneo-vertical-mode",
+ 		.blocked = true
+ 	},
++	{
++		.key = "fbalpha2012_dipswitch_mslug2_Free_play",
++		.default_value = "On"
++	},
+ 	{ NULL }
+ };
