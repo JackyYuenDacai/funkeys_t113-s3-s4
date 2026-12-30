@@ -37,7 +37,7 @@
 #error Workbench requires native RGB565 and the LVGL software tick
 #endif
 
-enum { PANEL_W = 1080, PANEL_H = 1240, MAX_INPUTS = 8 };
+enum { PANEL_W = 1080, PANEL_H = 1240, MAX_INPUTS = 8, INPUT_RETRY_MS = 1000 };
 static lv_color_t pixels[PANEL_W * PANEL_H];
 static struct presentation pages;
 static struct fb_var_screeninfo mode;
@@ -396,24 +396,62 @@ static bool auxiliary_input(const char *event)
            !strcmp(name, "Wireless Controller Motion Sensors");
 }
 
+static void remove_input(struct pollfd *inputs, int *count, int i)
+{
+    int fd = inputs[i].fd;
+    if (is_pad[i]) controller_detach(fd);
+    if (fd == pmhid_fd) pmhid_fd = -1;
+    if (fd == touch_fd) {
+        touch_fd = -1;
+        memset(&touch, 0, sizeof(touch));
+    }
+    close(fd);
+    int tail = --*count;
+    inputs[i] = inputs[tail];
+    pads[i] = pads[tail];
+    is_pad[i] = is_pad[tail];
+}
+
+/* Evdev can reuse an event number while a descriptor for the unlinked
+ * device is still open. Compare the devtmpfs inode as well as the minor.
+ * Cache only known non-controllers, never a failed open or probe. */
+struct input_node { dev_t device, number; ino_t inode; };
+
+static bool same_input(struct input_node node, const struct stat *st)
+{
+    return node.device == st->st_dev && node.number == st->st_rdev && node.inode == st->st_ino;
+}
+
 static int scan_inputs(struct pollfd *inputs, int n)
 {
+    static struct input_node ignored[32];
     DIR *dir = opendir("/dev/input");
     if (!dir)
         return n;
     struct dirent *entry;
-    while (n < MAX_INPUTS && (entry = readdir(dir)) != NULL) {
+    while ((entry = readdir(dir)) != NULL) {
         if (strncmp(entry->d_name, "event", 5))
             continue;
         struct stat st, current;
-        if (fstatat(dirfd(dir), entry->d_name, &st, 0) || !S_ISCHR(st.st_mode)) continue;
+        if (fstatat(dirfd(dir), entry->d_name, &st, AT_SYMLINK_NOFOLLOW) || !S_ISCHR(st.st_mode)) continue;
+        struct input_node node = {st.st_dev, st.st_rdev, st.st_ino};
+        struct input_node *skip = &ignored[st.st_rdev % 32];
         int i = 0;
         while (i < n && (fstat(inputs[i].fd, &current) || current.st_rdev != st.st_rdev)) i++;
-        if (i < n || auxiliary_input(entry->d_name)) continue;
+        if (i < n) {
+            if (same_input(node, &current)) continue;
+            remove_input(inputs, &n, i);
+        }
+        if (n == MAX_INPUTS || same_input(*skip, &st)) continue;
+        if (auxiliary_input(entry->d_name)) {
+            *skip = node;
+            continue;
+        }
         int fd = openat(dirfd(dir), entry->d_name, O_RDONLY | O_NONBLOCK | O_CLOEXEC);
         if (fd < 0)
             continue;
         bool accepted = touchscreen(fd) || controller(fd);
+        errno = 0;
         if (fd == pmhid_fd) {
             pads[n] = (struct gamepad){0};
             is_pad[n] = accepted;
@@ -422,6 +460,7 @@ static int scan_inputs(struct pollfd *inputs, int n)
         if (accepted || is_pad[n])
             inputs[n++] = (struct pollfd){.fd = fd, .events = POLLIN};
         else {
+            if (!errno) *skip = node;
             if (fd == pmhid_fd) pmhid_fd = -1;
             close(fd);
         }
@@ -531,7 +570,7 @@ static bool read_input(struct pollfd *p, int slot)
 
 static int run(struct pollfd *inputs, int *count)
 {
-    uint32_t last = 0, last_stick = 0;
+    uint32_t last = 0, last_stick = 0, last_scan = 0;
     int watch = inotify_init1(IN_NONBLOCK | IN_CLOEXEC);
     if (watch >= 0 && inotify_add_watch(watch, "/dev/input", IN_CREATE | IN_MOVED_TO | IN_ATTRIB) < 0) {
         close(watch);
@@ -551,6 +590,7 @@ static int run(struct pollfd *inputs, int *count)
         struct timespec ts;
         if (clock_gettime(CLOCK_MONOTONIC, &ts) < 0) goto fail;
         uint32_t now = (uint32_t)ts.tv_sec * 1000u + (uint32_t)ts.tv_nsec / 1000000u;
+        if (!last) last_scan = now;
         if (last) lv_tick_inc(now - last);
         last = now;
         if (!wb_sleeping() && pmhid_fd >= 0 && now - last_stick >= 50) {
@@ -581,21 +621,16 @@ static int run(struct pollfd *inputs, int *count)
         }
         for (int i = *count - 1; i >= 0 && !interrupted && !wb_done() && !wb_play_pending(); --i) {
             if (!read_input(&inputs[i], i)) {
-                if (is_pad[i]) controller_detach(inputs[i].fd);
-                if (inputs[i].fd == pmhid_fd) pmhid_fd = -1;
-                if (inputs[i].fd == touch_fd) {
-                    touch_fd = -1;
-                    memset(&touch, 0, sizeof(touch));
-                }
-                close(inputs[i].fd);
-                int tail = --*count;
-                inputs[i] = inputs[tail];
-                pads[i] = pads[tail];
-                is_pad[i] = is_pad[tail];
+                remove_input(inputs, count, i);
                 rescan = true;
             }
         }
-        if (rescan) *count = scan_inputs(inputs, *count);
+        /* A devtmpfs notification can race the first open, or the kernel
+         * may lack inotify. Retry independently, including during sleep. */
+        if (rescan || now - last_scan >= INPUT_RETRY_MS) {
+            *count = scan_inputs(inputs, *count);
+            last_scan = now;
+        }
         if (!*count) goto fail;
     }
     if (watch >= 0) close(watch);

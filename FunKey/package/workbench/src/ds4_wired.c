@@ -14,6 +14,7 @@
 #include <sys/ioctl.h>
 #include <sys/stat.h>
 #include <sys/sysmacros.h>
+#include <time.h>
 #include <unistd.h>
 
 #define USB_ROOT "/sys/bus/usb/devices"
@@ -253,34 +254,105 @@ static int find_controller(enum probe_state *claimed)
     return fd;
 }
 
-static void run_controller(int usb, enum probe_state claimed)
+/* Pocket 74 sends a report every 4 ms even at rest. An idle pad advances
+ * its frame number and timestamp. A stopped interrupt pipe does not.
+ * Its HID control endpoint can supply the same report independently. */
+enum { RETRY_LIMIT = 16 };
+struct history {
+    unsigned duplicates;
+    uint8_t last[12];
+    bool have_last;
+};
+
+struct stream {
+    unsigned reports, updates, fallback, errors, failures;
+    bool polling;
+    struct history interrupt, control;
+};
+
+static bool fresh(struct history *s, const uint8_t *data, int n)
+{
+    if (n < (int)sizeof(s->last) || data[0] != 1) return false;
+    if (s->have_last && !memcmp(s->last, data, sizeof(s->last)))
+        return ++s->duplicates < 64;
+    memcpy(s->last, data, sizeof(s->last));
+    s->have_last = true;
+    s->duplicates = 0;
+    return true;
+}
+
+static bool next_report(int usb, struct stream *s, struct pad_state *pad)
 {
     uint8_t data[64];
-    /* Linux usb_bulk_msg dispatches interrupt endpoints using their
-     * descriptor interval. Keep the synchronous wait short for SIGTERM. */
     struct usbdevfs_bulktransfer input = {
-        .ep = 0x81, .len = sizeof(data), .timeout = 250, .data = data
+        .ep = 0x81, .len = sizeof(data), .timeout = s->polling ? 6 : 100, .data = data
     };
+    int n = ioctl(usb, USBDEVFS_BULK, &input);
+    if (n < 0 && (errno == EINTR || stop)) return false;
+    if (n < 0 && (errno == ENODEV || errno == ESHUTDOWN)) {
+        s->failures = RETRY_LIMIT;
+        return false;
+    }
+    if (fresh(&s->interrupt, data, n) && decode(data, n, pad)) {
+        s->polling = false;
+        s->failures = 0;
+        ++s->reports;
+        return true;
+    }
+    if (n < 0 && errno == EPIPE) {
+        unsigned ep = 0x81;
+        ioctl(usb, USBDEVFS_CLEAR_HALT, &ep);
+    }
+    ++s->errors;
+    ++s->failures;
+    if (!s->polling && s->failures < 3) {
+        if (n >= 0 || errno != ETIMEDOUT) usleep(4000);
+        return false;
+    }
+    /* GET_REPORT(Input, 1) on the claimed DIY interface only. Keep the
+     * existing evdev node and return to interrupt IN as soon as possible. */
+    struct usbdevfs_ctrltransfer request = {
+        .bRequestType = 0xa1, .bRequest = 1, .wValue = 0x0101, .wIndex = 0,
+        .wLength = sizeof(data), .timeout = 50, .data = data
+    };
+    n = ioctl(usb, USBDEVFS_CONTROL, &request);
+    if (fresh(&s->control, data, n) && decode(data, n, pad)) {
+        s->failures = 0;
+        s->polling = true;
+        ++s->fallback;
+        usleep(4000);
+        return true;
+    }
+    if (n < 0 && (errno == ENODEV || errno == ESHUTDOWN)) s->failures = RETRY_LIMIT;
+    usleep(20000);
+    return false;
+}
+
+#ifndef WIRED_STATUS
+#define WIRED_STATUS "/run/t113-ds4-wired.status"
+#endif
+
+/* Publish aggregate counters only. No button history or storage writes. */
+static void status(const struct stream *s)
+{
+    int fd = open(WIRED_STATUS ".new", O_CREAT|O_WRONLY|O_TRUNC|O_NOFOLLOW|O_CLOEXEC, 0600);
+    if (fd < 0) return;
+    int rc = dprintf(fd, "USB %s reports=%u fallback=%u changes=%u errors=%u\n",
+                     s->polling ? "control" : "interrupt", s->reports,
+                     s->fallback, s->updates, s->errors);
+    if (!close(fd) && rc > 0 && !rename(WIRED_STATUS ".new", WIRED_STATUS)) return;
+    unlink(WIRED_STATUS ".new");
+}
+
+static void run_controller(int usb, enum probe_state claimed)
+{
     int gamepad = -1;
     struct pad_state prev, pad;
-    unsigned missed = 0;
-    while (!stop && missed < 16) {
-        int n = ioctl(usb, USBDEVFS_BULK, &input);
-        if (n < 0) {
-            if (errno == ETIMEDOUT || errno == EINTR) continue;
-            /* The T113 OHCI host can return -ETIME on a single packet.
-             * Avoid tearing down the virtual pad on transient bus errors. */
-            if (errno == ETIME || errno == EPROTO || errno == EILSEQ) {
-                if (!missed) perror("t113-ds4-wired: USB interrupt");
-                ++missed;
-                usleep(20000);
-                continue;
-            }
-            if (errno != ENODEV) perror("t113-ds4-wired: read");
-            break;
-        }
-        if (!decode(data, n, &pad)) { missed++; continue; }
-        missed = 0;
+    struct stream s = {0};
+    struct timespec now = {0};
+    time_t last = -1;
+    while (!stop && s.failures < RETRY_LIMIT) {
+        if (!next_report(usb, &s, &pad)) continue;
         bool first = gamepad < 0;
         if (first) {
             gamepad = make_gamepad();
@@ -288,9 +360,20 @@ static void run_controller(int usb, enum probe_state claimed)
         }
         struct input_event events[COUNT(buttons) + COUNT(axes) + 1];
         size_t bytes = changes(first ? NULL : &prev, &pad, events) * sizeof(*events);
-        if (bytes && write(gamepad, events, bytes) != (ssize_t)bytes) break;
+        if (bytes) {
+            ssize_t rc;
+            do rc = write(gamepad, events, bytes);
+            while (rc < 0 && errno == EINTR && !stop);
+            if (rc != (ssize_t)bytes) break;
+            if (!first) ++s.updates;
+        }
         prev = pad;
+        if (!clock_gettime(CLOCK_MONOTONIC, &now) && now.tv_sec != last) {
+            last = now.tv_sec;
+            status(&s);
+        }
     }
+    unlink(WIRED_STATUS);
     if (gamepad >= 0) {
         ioctl(gamepad, UI_DEV_DESTROY);
         close(gamepad);
@@ -313,7 +396,7 @@ int main(void)
         enum probe_state claimed = SKIP;
         int usb = find_controller(&claimed);
         if (usb >= 0) run_controller(usb, claimed);
-        if (!stop) sleep(usb >= 0 ? 3 : 1);
+        if (!stop) sleep(1);
     }
     return 0;
 }

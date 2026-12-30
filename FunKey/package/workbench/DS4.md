@@ -68,6 +68,28 @@ gamepad named **Wireless Controller**. This input-only path supplies
 buttons, sticks, triggers and D-pad. It leaves working HID drivers alone.
 It cannot supply a missing Bluetooth address, battery telemetry or rumble.
 
+For this DIY controller, compare two readings while moving the stick.
+
+```sh
+cat /run/t113-ds4-wired.status
+sleep 3
+cat /run/t113-ds4-wired.status
+```
+
+The bridge updates these counters in RAM once per second. `reports`
+counts fresh interrupt packets and `changes` counts control changes
+successfully written to the Linux gamepad. The frame counter advances
+even at rest. If `reports` advances while `changes` stays fixed during
+a physical stick movement, check the controller's own input scan.
+The file exists only while the DIY fallback is active.
+
+If the interrupt endpoint stalls or repeats the same packet, the bridge
+requests the current input over the HID control endpoint. `fallback`
+counts successful replies. Normal interrupt reading resumes automatically.
+If both endpoints stop responding the bridge releases and rediscovers
+the controller. Startup also checks for missed or replaced input devices
+once per second, including during screen sleep.
+
 If the controller is absent, check `dmesg | tail -40` for USB disconnects
 or descriptor read errors. The service needs the host to enumerate the
 device. Check the cable, connector and controller power if enumeration

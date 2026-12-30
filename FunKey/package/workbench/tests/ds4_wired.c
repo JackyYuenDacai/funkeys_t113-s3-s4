@@ -4,6 +4,7 @@
 #include <stdarg.h>
 static int test_ioctl(int fd, unsigned long request, ...);
 #define ioctl test_ioctl
+#define WIRED_STATUS "/dev/null/t113-ds4-wired.test"
 #define main wired_main
 #include "../src/ds4_wired.c"
 #undef main
@@ -13,6 +14,9 @@ static int test_ioctl(int fd, unsigned long request, ...);
 
 static int usb;
 static unsigned claims, detaches, reads, releases, reconnects;
+static unsigned controls, clears;
+static int interrupt_result = -ETIMEDOUT, control_result = -ETIMEDOUT;
+static uint8_t packet[64] = {1,128,128,128,128,8};
 
 static int test_ioctl(int fd, unsigned long request, ...)
 {
@@ -34,12 +38,29 @@ static int test_ioctl(int fd, unsigned long request, ...)
     }
     case USBDEVFS_BULK: {
         struct usbdevfs_bulktransfer *arg = va_arg(ap, struct usbdevfs_bulktransfer *);
-        assert(arg->ep == 0x81 && arg->len == 64 && arg->timeout == 250);
+        assert(arg->ep == 0x81 && arg->len == 64);
+        assert(arg->timeout == 100 || arg->timeout == 6);
         ++reads;
-        errno = reads == 16 ? ETIME : reads <= 32 ? ETIMEDOUT : ENODEV;
-        status = -1;
+        status = interrupt_result;
+        if (status > 0) memcpy(arg->data, packet, status);
         break;
     }
+    case USBDEVFS_CONTROL: {
+        struct usbdevfs_ctrltransfer *arg = va_arg(ap, struct usbdevfs_ctrltransfer *);
+        assert(arg->bRequestType == 0xa1 && arg->bRequest == 1 && !arg->wIndex);
+        assert(arg->wValue == 0x0101 && arg->wLength == 64 && arg->timeout == 50);
+        ++controls;
+        status = control_result;
+        if (status > 0) {
+            memcpy(arg->data, packet, status);
+            ((uint8_t *)arg->data)[5] = 2; /* right */
+        }
+        break;
+    }
+    case USBDEVFS_CLEAR_HALT:
+        assert(*va_arg(ap, unsigned *) == 0x81);
+        ++clears;
+        break;
     case USBDEVFS_RELEASEINTERFACE:
         assert(*va_arg(ap, unsigned *) == 0);
         releases++;
@@ -54,6 +75,7 @@ static int test_ioctl(int fd, unsigned long request, ...)
         assert(0);
     }
     va_end(ap);
+    if (status < 0) { errno = -status; return -1; }
     return status;
 }
 
@@ -68,13 +90,54 @@ static void sessions(void)
     assert(!claims && !detaches);
     assert(acquire(usb, NO_USB_DRIVER, NO_USB_DRIVER));
     run_controller(usb, NO_USB_DRIVER);
-    assert(claims == 1 && !detaches && reads == 33 && releases == 1 && !reconnects);
+    assert(claims == 1 && !detaches && reads == RETRY_LIMIT && releases == 1 && !reconnects);
+    assert(controls == RETRY_LIMIT - 2);
     reads = 0;
+    interrupt_result = -ENODEV;
     usb = open("/dev/null", O_RDONLY);
     assert(usb >= 0);
     assert(acquire(usb, NO_HID_DRIVER, NO_HID_DRIVER));
     run_controller(usb, NO_HID_DRIVER);
-    assert(claims == 1 && detaches == 1 && reads == 33 && releases == 2 && reconnects == 1);
+    assert(claims == 1 && detaches == 1 && reads == 1 && releases == 2 && reconnects == 1);
+}
+
+static void recovery(void)
+{
+    struct stream s = {0};
+    struct pad_state pad;
+    controls = 0;
+    interrupt_result = 64;
+    /* Neutral input with an advancing six-bit counter is a healthy stream. */
+    for (unsigned i = 0; i < 500; ++i) {
+        packet[7] = i << 2;
+        assert(next_report(usb, &s, &pad) && !s.polling && !pad.keys);
+    }
+    assert(s.reports == 500 && !controls);
+    interrupt_result = -EINTR;
+    assert(!next_report(usb, &s, &pad) && !s.failures);
+    interrupt_result = -EPIPE;
+    assert(!next_report(usb, &s, &pad) && clears == 1);
+    interrupt_result = -ETIME;
+    assert(!next_report(usb, &s, &pad));
+    interrupt_result = -ETIMEDOUT;
+    control_result = 64;
+    for (int i = 0; i < 32; ++i) {
+        packet[10]++;
+        assert(next_report(usb, &s, &pad) && s.polling && !s.failures && pad.axis[6] == 1);
+    }
+    assert(controls == 32 && s.fallback == controls);
+    interrupt_result = 64;
+    assert(next_report(usb, &s, &pad) && !s.polling && !pad.axis[6]);
+    /* Frozen interrupt packets must not supersede a fresh control report. */
+    for (int i = 0; i < 63; ++i) assert(next_report(usb, &s, &pad) && !s.polling);
+    assert(!next_report(usb, &s, &pad));
+    assert(!next_report(usb, &s, &pad));
+    assert(next_report(usb, &s, &pad) && s.polling && pad.axis[6] == 1);
+    assert(next_report(usb, &s, &pad) && s.polling && pad.axis[6] == 1);
+    packet[7] += 4;
+    assert(next_report(usb, &s, &pad) && !s.polling && !pad.axis[6]);
+    interrupt_result = -ENODEV;
+    assert(!next_report(usb, &s, &pad) && s.failures == RETRY_LIMIT);
 }
 
 static void reports(void)
@@ -198,5 +261,6 @@ int main(void)
     reports();
     probe();
     sessions();
+    recovery();
     return 0;
 }
