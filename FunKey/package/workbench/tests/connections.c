@@ -118,6 +118,8 @@ static void bluetooth(void)
     assert(!strcmp(show().cards[0].tag,"Connected"));
     open_peer(1);
     assert(connection_prompt().kind == PAIR_AUTHORIZE);
+    assert(!connections_key(WB_START));
+    assert(connection_prompt().kind == PAIR_AUTHORIZE);
     connections_leave();
     assert(connection_prompt().kind == PAIR_NONE);
 }
@@ -160,6 +162,7 @@ static void device_settings(void)
     assert(connections_tick() && !strcmp(show().cards[3].tag, "Saved"));
     connections_tap(0);
     assert(connections_tick() && !strcmp(show().lines[0], "Turn on"));
+    assert(!visible("Pair DS4") && !connections_key(WB_START) && !connections_tick());
     connections_tap(0);
     assert(connections_tick());
     connections_leave();
@@ -175,10 +178,37 @@ static void device_settings(void)
     connections_leave();
 }
 
+static void ds4_pairing(void)
+{
+    connections_enter(BLUETOOTH);
+    assert(connections_tick() && visible("Pair DS4"));
+    assert(!connections_key(WB_START) && visible("Starting DS4"));
+    assert(connections_tick() && visible("SHARE + PS") && visible("45 s"));
+    assert(show().selected == 1 && !connections_key(WB_A)); /* Refresh the device list. */
+    assert(connections_tick() && visible("Pair DS4") && show().selected == 1);
+    connections_key(WB_RIGHT);
+    assert(!strcmp(show().lines[2], "Wireless Controller"));
+    assert(!strcmp(show().cards[2].tag, "Connected"));
+    connections_tap(2);
+    assert(!strcmp(show().cards[1].tag, "Trusted"));
+    assert(!strcmp(show().cards[2].tag, "On") && visible("during games"));
+    assert(!connections_key(WB_START) && !connections_tick()); /* Details stay open. */
+    connections_tap(0);
+    assert(connections_tick());
+    connections_leave();
+    connections_maintain(90000);
+    connections_enter(BLUETOOTH);
+    assert(connections_tick());
+    connections_key(WB_RIGHT);
+    assert(!strcmp(show().cards[2].tag, "Saved") && visible("Paused"));
+    connections_leave();
+}
+
 int main(void)
 {
     connections_enter(WIFI);
     assert(connections_tick());
+    assert(!visible("Pair DS4") && !connections_key(WB_START) && !connections_tick());
     connections_tap(2);
     assert(connections_tick());
     connections_tap(3);
@@ -202,6 +232,7 @@ int main(void)
     connections_leave();
     bluetooth();
     device_settings();
+    ds4_pairing();
     connections_enter(WIFI_SSH);
     assert(connections_tick() && !strcmp(show().lines[0],"Start Wi-Fi SSH"));
     connections_tap(0);

@@ -51,6 +51,10 @@ and B buttons at the bottom of a tool. Tap the color bars to exit.
 Bluetooth and USB gamepads can connect while Startup is running. On
 a DualShock 4, use the D-pad or left stick to move, Cross to select,
 Circle to go back, Options for Start and PS for the System Menu.
+For a DS4, open **Settings → Bluetooth**, turn Bluetooth on and press
+**Start**. Hold **Share + PS** until the light bar flashes. Choose **Refresh**
+to check the result. See [DualShock 4 setup](DS4.md) for USB, automatic
+reconnection, game controls and the T113Boy DIY controller.
 
 Tap **Power** at the bottom of Home, or open **Settings → Power** or
 **System Menu → Power** in Startup. **Screen sleep** paints the OLED black
@@ -141,14 +145,15 @@ Open **Settings** to manage connections, controls, appearance and power.
     connections without prompting. Scanning and reconnecting leave trust
     unchanged. Choose **Remove trust** or **Trust device** on a saved device
     to change this permission.
-    Turn on **Auto reconnect** separately to have Startup retry every
-    30 seconds while outside connection settings. Startup skips blocked
-    devices, and never initiates new pairing in the background.
+    Paired, trusted DS4 controllers default to **Auto reconnect** in Startup
+    and games. Other devices can opt in to retries every 30 seconds while
+    Startup is outside connection settings. Blocked devices are skipped.
   - **Disconnect** pauses automatic retries until you choose **Connect**,
-    cycle the adapter or restart Startup. Removing trust or forgetting the
-    device clears its reconnect preference. The opt-in list lives in
+    cycle the adapter or reboot. Removing trust or forgetting the
+    device clears its reconnect preference. Preferences live in
     `/etc/bluetooth/t113boy-reconnect.conf`.
-  - **Peripheral battery** refreshes readings from BlueZ Battery1. A dash
+  - **Peripheral battery** checks BlueZ Battery1 and the Linux controller
+    battery with the same Bluetooth address. A dash
     means the connected device has no available reading. Zero is shown as 0%.
 - **USB & FTP** shares the SD data partition, one method at a time.
   - For USB, connect a data cable and select **Share SD over USB**.

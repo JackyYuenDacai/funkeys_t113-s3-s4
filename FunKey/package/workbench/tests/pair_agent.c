@@ -5,6 +5,9 @@
 
 #define DEVICE "/org/bluez/hci0/dev_01_02_03_04_05_06"
 #define OTHER  "/org/bluez/hci0/dev_11_22_33_44_55_66"
+#define HID    "00001124-0000-1000-8000-00805f9b34fb"
+#define HOGP   "00001812-0000-1000-8000-00805F9B34FB"
+#define AUDIO  "0000110b-0000-1000-8000-00805f9b34fb"
 
 static const char xml[] =
     "<node><interface name='org.bluez.AgentManager1'>"
@@ -35,8 +38,32 @@ static const struct scenario cases[] = {
     {"RequestPinCode", OTHER, PAIR_NONE, NULL}
 };
 
+/* No DS4 callback may show a manual prompt. A non-null answer indicates
+ * the callback should succeed without the test submitting any response. */
+static const struct ds4_scenario {
+    struct scenario request;
+    const char *uuid;
+    bool wrong_sender;
+} ds4_cases[] = {
+    {{"RequestAuthorization", DEVICE, PAIR_NONE, ""}, NULL, false},
+    {{"AuthorizeService", DEVICE, PAIR_NONE, ""}, HID, false},
+    {{"AuthorizeService", DEVICE, PAIR_NONE, ""}, HOGP, false},
+    {{"AuthorizeService", DEVICE, PAIR_NONE, NULL}, AUDIO, false},
+    {{"AuthorizeService", DEVICE, PAIR_NONE, NULL}, HID "0", false},
+    {{"AuthorizeService", OTHER, PAIR_NONE, NULL}, HID, false},
+    {{"RequestAuthorization", OTHER, PAIR_NONE, NULL}, NULL, false},
+    {{"AuthorizeService", DEVICE, PAIR_NONE, NULL}, HID, true},
+    {{"RequestAuthorization", DEVICE, PAIR_NONE, NULL}, NULL, true},
+    {{"RequestPinCode", DEVICE, PAIR_NONE, NULL}, NULL, false},
+    {{"RequestPasskey", DEVICE, PAIR_NONE, NULL}, NULL, false},
+    {{"RequestConfirmation", DEVICE, PAIR_NONE, NULL}, NULL, false},
+    {{"DisplayPinCode", DEVICE, PAIR_NONE, NULL}, NULL, false},
+    {{"DisplayPasskey", DEVICE, PAIR_NONE, NULL}, NULL, false}
+};
+
 /* Only the test's main thread handles the fake BlueZ service and UI. */
 static const struct scenario *scenario;
+static const struct ds4_scenario *ds4;
 static char *agent;
 static GDBusMethodInvocation *pair;
 static bool replied, success;
@@ -51,6 +78,10 @@ static void agent_reply(GObject *source, GAsyncResult *result, gpointer unused)
     if (!scenario->answer) {
         g_assert_null(response);
         g_assert_true(g_dbus_error_is_remote_error(error));
+        if (ds4) {
+            g_autofree char *name = g_dbus_error_get_remote_error(error);
+            g_assert_cmpstr(name, ==, "org.bluez.Error.Rejected");
+        }
         if (pair) g_dbus_method_invocation_return_dbus_error(pair,
             "org.bluez.Error.AuthenticationCanceled", "Pairing canceled");
         pair = NULL;
@@ -75,16 +106,15 @@ static void agent_reply(GObject *source, GAsyncResult *result, gpointer unused)
 
 static void bluez_call(GDBusConnection *bus, const char *sender, const char *path,
                        const char *iface, const char *method, GVariant *params,
-                       GDBusMethodInvocation *inv, gpointer unused)
+                       GDBusMethodInvocation *inv, gpointer other_bus)
 {
     (void)path;
     (void)iface;
-    (void)unused;
     if (!strcmp(method, "RegisterAgent")) {
         const char *capability;
         g_assert_null(agent);
         g_variant_get(params, "(o&s)", &agent, &capability);
-        g_assert_cmpstr(capability, ==, "KeyboardDisplay");
+        g_assert_cmpstr(capability, ==, ds4 ? "NoInputNoOutput" : "KeyboardDisplay");
         if (!strcmp(scenario->method, "RegisterAgent")) {
             connection_reply(0, NULL);
             replied = true;
@@ -97,7 +127,7 @@ static void bluez_call(GDBusConnection *bus, const char *sender, const char *pat
     } else if (!strcmp(method, "Pair")) {
         g_assert_nonnull(agent);
         g_assert_cmpstr(scenario->method, !=, "RegisterAgent");
-        if (scenario->kind == PAIR_NONE && !strcmp(scenario->device, DEVICE)) {
+        if (!ds4 && scenario->kind == PAIR_NONE && !strcmp(scenario->device, DEVICE)) {
             if (scenario->answer) g_dbus_method_invocation_return_value(inv, NULL);
             else {
                 g_autofree char *name = g_strconcat("org.bluez.Error.", scenario->method, NULL);
@@ -108,14 +138,17 @@ static void bluez_call(GDBusConnection *bus, const char *sender, const char *pat
         }
         pair = inv;
         GVariant *args;
-        if (scenario->kind == PAIR_COMPARE)
+        if (!strcmp(scenario->method, "RequestConfirmation"))
             args = g_variant_new("(ou)", scenario->device, 1234u);
+        else if (!strcmp(scenario->method, "AuthorizeService"))
+            args = g_variant_new("(os)", scenario->device, ds4->uuid);
         else if (!strcmp(scenario->method, "DisplayPinCode"))
             args = g_variant_new("(os)", scenario->device, "004200");
         else if (!strcmp(scenario->method, "DisplayPasskey"))
             args = g_variant_new("(ouq)", scenario->device, 321u, (guint16)2);
         else args = g_variant_new("(o)", scenario->device);
-        g_dbus_connection_call(bus, sender, agent, "org.bluez.Agent1", scenario->method,
+        GDBusConnection *caller = ds4 && ds4->wrong_sender ? other_bus : bus;
+        g_dbus_connection_call(caller, sender, agent, "org.bluez.Agent1", scenario->method,
                                args, NULL, G_DBUS_CALL_FLAGS_NONE, 5000, NULL, agent_reply, NULL);
         return; /* Hold Pair open while BlueZ awaits the Agent1 callback. */
     } else {
@@ -130,7 +163,8 @@ static void bluez_call(GDBusConnection *bus, const char *sender, const char *pat
 static gpointer worker(gpointer client)
 {
     char message[64] = {0};
-    success = pair_agent_run(client, DEVICE, message, sizeof(message));
+    success = ds4 ? pair_agent_ds4(client, DEVICE, message, sizeof(message))
+                  : pair_agent_run(client, DEVICE, message, sizeof(message));
     if (!strcmp(scenario->method, "AuthenticationTimeout"))
         g_assert_cmpstr(message, ==, "Pairing timed out");
     else if (!scenario->answer)
@@ -197,6 +231,7 @@ int main(int argc, char **argv)
     g_test_dbus_up(test);
     g_autoptr(GDBusConnection) bluez = connect_test_bus(test);
     g_autoptr(GDBusConnection) client = connect_test_bus(test);
+    g_autoptr(GDBusConnection) other = connect_test_bus(test);
     g_autoptr(GVariant) name = g_dbus_connection_call_sync(bluez, "org.freedesktop.DBus",
         "/org/freedesktop/DBus", "org.freedesktop.DBus", "RequestName",
         g_variant_new("(su)", "org.bluez", 0u), G_VARIANT_TYPE("(u)"), 0, 5000, NULL, NULL);
@@ -206,13 +241,23 @@ int main(int argc, char **argv)
     g_assert_cmpuint(g_dbus_connection_register_object(bluez, "/org/bluez", info->interfaces[0],
         &vtable, NULL, NULL, NULL), !=, 0);
     g_assert_cmpuint(g_dbus_connection_register_object(bluez, DEVICE, info->interfaces[1],
-        &vtable, NULL, NULL, NULL), !=, 0);
+        &vtable, other, NULL, NULL), !=, 0);
     for (size_t i = 0; i < G_N_ELEMENTS(cases); i++) {
         scenario = &cases[i];
         g_test_message("%s (%s)", scenario->method, !strcmp(scenario->device, OTHER) ?
                        "wrong device" : scenario->answer ? "accept" : "stop");
         exercise(client);
     }
+    for (size_t i = 0; i < G_N_ELEMENTS(ds4_cases); i++) {
+        ds4 = &ds4_cases[i];
+        scenario = &ds4->request;
+        g_test_message("DS4 %s %s (%s)", scenario->method, ds4->uuid ? ds4->uuid : "",
+                       ds4->wrong_sender ? "wrong sender" :
+                       !strcmp(scenario->device, OTHER) ? "wrong device" :
+                       scenario->answer ? "accept" : "reject");
+        exercise(client);
+    }
+    g_dbus_connection_close_sync(other, NULL, NULL);
     g_dbus_connection_close_sync(client, NULL, NULL);
     g_dbus_connection_close_sync(bluez, NULL, NULL);
     g_test_dbus_down(test);

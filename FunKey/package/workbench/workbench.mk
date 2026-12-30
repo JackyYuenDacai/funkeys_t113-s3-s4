@@ -23,6 +23,7 @@ WORKBENCH_POST_INSTALL_TARGET_HOOKS += WORKBENCH_STARTUP_LINK
 
 define WORKBENCH_INSTALL_INIT_SYSV
 	$(INSTALL) -D -m 0755 $(@D)/S51gestures $(TARGET_DIR)/etc/init.d/S51gestures
+	$(INSTALL) -D -m 0755 $(@D)/S52ds4 $(TARGET_DIR)/etc/init.d/S52ds4
 endef
 
 $(eval $(cmake-package))

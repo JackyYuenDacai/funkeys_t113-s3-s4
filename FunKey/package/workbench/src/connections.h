@@ -5,7 +5,8 @@
 
 enum service { WIFI, BLUETOOTH, USB_STORAGE, WIFI_SSH };
 enum operation { STATUS, POWER, SCAN, JOIN, DROP_LINK, FORGET, SHARE, RECLAIM,
-                 TRUST_DEVICE, AUTO_RECONNECT, FTP_START, FTP_STOP, KEY_PREVIEW, KEY_INSTALL };
+                 TRUST_DEVICE, AUTO_RECONNECT, FTP_START, FTP_STOP, KEY_PREVIEW, KEY_INSTALL,
+                 PAIR_DS4 };
 enum security { OPEN, PSK, UNSUPPORTED };
 
 /* Only display/compare prompts carry a code. Entered secrets travel back
@@ -30,7 +31,7 @@ struct peer {
     int network, signal;
     enum security security;
     bool connected, saved;
-    bool trusted, blocked, auto_connect, auto_paused;
+    bool trusted, blocked, auto_connect, auto_paused, ds4, ds4_candidate;
     bool battery_valid;
     uint8_t battery;
 };

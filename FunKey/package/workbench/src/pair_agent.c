@@ -72,12 +72,23 @@ struct agent {
     GDBusMethodInvocation *pending;
     enum pair_kind kind;
     GCancellable *cancel;
-    bool released, done, paired, timed_out, cancelled;
+    bool ds4, released, done, paired, timed_out, cancelled;
 };
 
 static void reject(GDBusMethodInvocation *inv)
 {
     g_dbus_method_invocation_return_dbus_error(inv, "org.bluez.Error.Rejected", "Not requested");
+}
+
+/* Called only after checking the BlueZ sender and selected device path. */
+static bool ds4_request(const char *method, GVariant *params)
+{
+    if (!strcmp(method, "RequestAuthorization")) return true;
+    if (strcmp(method, "AuthorizeService")) return false;
+    const char *uuid;
+    g_variant_get_child(params, 1, "&s", &uuid);
+    return !g_ascii_strcasecmp(uuid, "00001124-0000-1000-8000-00805f9b34fb") ||
+           !g_ascii_strcasecmp(uuid, "00001812-0000-1000-8000-00805f9b34fb");
 }
 
 static void dismiss(struct agent *a)
@@ -116,6 +127,17 @@ static void method_call(GDBusConnection *bus, const char *sender, const char *pa
     g_variant_get_child(params, 0, "&o", &device);
     if (strcmp(device, a->device) || a->pending || g_cancellable_is_cancelled(a->cancel)) {
         reject(inv);
+        return;
+    }
+
+    if (a->ds4) {
+        /* Check cancellation now, even before the next 40 ms timer tick. */
+        g_mutex_lock(&lock);
+        bool cancelled = ui.cancelled;
+        g_mutex_unlock(&lock);
+        if (!cancelled && !a->done && ds4_request(method, params))
+            g_dbus_method_invocation_return_value(inv, NULL);
+        else reject(inv);
         return;
     }
 
@@ -235,14 +257,15 @@ static void pair(struct agent *a, GMainContext *context)
     g_source_attach(timer, context);
     /* Pair must be asynchronous so this context can answer Agent1 calls. */
     g_dbus_connection_call(a->bus, a->owner, a->device, DEVICE_IFACE, "Pair", NULL,
-                           G_VARIANT_TYPE_UNIT, 0, 75000, a->cancel, pair_done, a);
+                           G_VARIANT_TYPE_UNIT, 0, a->ds4 ? 18000 : 75000, a->cancel, pair_done, a);
     while (!a->done) g_main_context_iteration(context, TRUE);
     g_source_destroy(timer);
     g_source_unref(timer);
     dismiss(a);
 }
 
-bool pair_agent_run(GDBusConnection *bus, const char *device, char *message, size_t size)
+static bool run_agent(GDBusConnection *bus, const char *device, char *message, size_t size,
+                      bool ds4)
 {
     g_autoptr(GVariant) owner = g_dbus_connection_call_sync(bus, "org.freedesktop.DBus",
         "/org/freedesktop/DBus", "org.freedesktop.DBus", "GetNameOwner",
@@ -252,14 +275,15 @@ bool pair_agent_run(GDBusConnection *bus, const char *device, char *message, siz
 
     g_autoptr(GMainContext) context = g_main_context_new();
     g_autoptr(GCancellable) cancel = g_cancellable_new();
-    struct agent a = {.bus=bus, .device=device, .cancel=cancel};
+    struct agent a = {.bus=bus, .device=device, .cancel=cancel, .ds4=ds4};
     g_variant_get(owner, "(&s)", &a.owner);
     static const GDBusInterfaceVTable table = {.method_call=method_call};
     g_main_context_push_thread_default(context);
     guint object = g_dbus_connection_register_object(bus, AGENT_PATH, info->interfaces[0],
                                                      &table, &a, NULL, NULL);
     g_autoptr(GVariant) registered = object ? g_dbus_connection_call_sync(bus, a.owner,
-        "/org/bluez", MANAGER, "RegisterAgent", g_variant_new("(os)", AGENT_PATH, "KeyboardDisplay"),
+        "/org/bluez", MANAGER, "RegisterAgent",
+        g_variant_new("(os)", AGENT_PATH, ds4 ? "NoInputNoOutput" : "KeyboardDisplay"),
         G_VARIANT_TYPE_UNIT, 0, 4000, NULL, NULL) : NULL;
     if (registered) {
         pair(&a, context);
@@ -272,10 +296,21 @@ bool pair_agent_run(GDBusConnection *bus, const char *device, char *message, siz
         if (!a.paired)
             g_strlcpy(message, a.timed_out ? "Pairing timed out" :
                 a.cancelled || g_cancellable_is_cancelled(cancel) ? "Pairing cancelled" :
+                ds4 ? "Pair failed. Hold SHARE and PS, then retry." :
                 "Pair failed. Check the code and retry.", size);
     } else g_strlcpy(message, "Could not register the pairing agent", size);
     if (object) g_dbus_connection_unregister_object(bus, object);
     g_main_context_pop_thread_default(context);
     pair_agent_reset();
     return a.paired;
+}
+
+bool pair_agent_run(GDBusConnection *bus, const char *device, char *message, size_t size)
+{
+    return run_agent(bus, device, message, size, false);
+}
+
+bool pair_agent_ds4(GDBusConnection *bus, const char *device, char *message, size_t size)
+{
+    return run_agent(bus, device, message, size, true);
 }

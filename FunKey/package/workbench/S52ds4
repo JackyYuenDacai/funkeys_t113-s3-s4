@@ -1,0 +1,35 @@
+#!/bin/sh
+export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+
+start_ds4() {
+    start-stop-daemon -S -q -o -m -b -p "/run/$1.pid" -x "/usr/bin/$1"
+}
+
+stop_ds4() {
+    pidfile="/run/$1.pid"
+    start-stop-daemon -K -q -o -p "$pidfile" -x "/usr/bin/$1" || return 1
+    # Let USB ownership, virtual keys and temporary BlueZ settings unwind.
+    pid=$(cat "$pidfile" 2>/dev/null) || return 0
+    n=0
+    while [ "$(readlink "/proc/$pid/exe")" = "/usr/bin/$1" ]; do
+        [ "$n" -lt 35 ] || return 1
+        sleep 1
+        n=$((n+1))
+    done
+}
+
+case "$1" in
+    start)
+        start_ds4 t113-ds4-wired && start_ds4 t113-ds4-legacy && start_ds4 t113-ds4
+        ;;
+    stop)
+        result=0
+        for service in t113-ds4 t113-ds4-legacy t113-ds4-wired; do
+            stop_ds4 "$service" || result=1
+        done
+        exit "$result"
+        ;;
+    restart) "$0" stop && "$0" start ;;
+    status) t113-ds4 --status && t113-ds4-pad --status ;;
+    *) echo "Usage: $0 {start|stop|restart|status}" >&2; exit 1 ;;
+esac

@@ -14,6 +14,9 @@
 GKeyFile *bt_profiles_load(const char *file);
 bool bt_profiles_any(GKeyFile *profiles);
 bool bt_profiles_update(const char *file, const char *address, bool enable);
+bool bt_profiles_set_auto(const char *file, const char *address, bool enable);
+bool bt_ds4_identity(GVariant *properties, bool discovery);
+bool bt_ds4_hid(GVariant *properties);
 void bt_pause(const char *address, bool pause);
 void bt_resume_all(void);
 bool bt_can_update(const struct request *r, GVariant *properties);

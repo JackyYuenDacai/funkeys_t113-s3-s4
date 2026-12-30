@@ -1,4 +1,5 @@
 #include "bt_devices.h"
+#include "ds4_pad.h"
 #include <string.h>
 
 #define GROUP "Auto reconnect"
@@ -37,18 +38,71 @@ bool bt_profiles_any(GKeyFile *profiles)
     return false;
 }
 
-bool bt_profiles_update(const char *file, const char *address, bool enable)
+static bool store_preference(const char *file, const char *address, bool enable, bool clear)
 {
     if (!valid_address(address)) return false;
     g_autoptr(GKeyFile) prefs = bt_profiles_load(file);
     if (!prefs) return false;
-    if (enable) g_key_file_set_boolean(prefs, GROUP, address, TRUE);
+    if (!clear) g_key_file_set_boolean(prefs, GROUP, address, enable);
     else if (!g_key_file_remove_key(prefs, GROUP, address, NULL)) return true;
     return g_key_file_save_to_file(prefs, file, NULL);
 }
 
-/* Suppress only Startup's own attempts after an explicit Disconnect. A
- * deliberate Connect, power cycle or process restart releases the hold. */
+bool bt_profiles_update(const char *file, const char *address, bool enable)
+{
+    return store_preference(file, address, enable, !enable);
+}
+
+/* A DS4 has a default-on policy. An explicit off must survive a restart. */
+bool bt_profiles_set_auto(const char *file, const char *address, bool enable)
+{
+    return store_preference(file, address, enable, false);
+}
+
+/* Use the remote name, never a locally edited alias. Before SDP finishes,
+ * accept a classic DS4 name + gamepad class only for a scoped discovery.
+ * A conflicting vendor/product must always win over a familiar name. */
+bool bt_ds4_identity(GVariant *d, bool discovery)
+{
+    const char *name = "", *id = "";
+    guint32 device_class = 0;
+    guint16 appearance = 0;
+    g_variant_lookup(d, "Name", "&s", &name);
+    g_variant_lookup(d, "Modalias", "&s", &id);
+    g_variant_lookup(d, "Class", "u", &device_class);
+    g_variant_lookup(d, "Appearance", "q", &appearance);
+    if (!*id && !strcmp(name, "Pocket 74 DS4") && appearance == 0x03c4) return true;
+    if (*id) {
+        if (strlen(id) != 19 || g_ascii_strncasecmp(id, "usb:v054cp", 10) ||
+            g_ascii_tolower(id[14]) != 'd') return false;
+        for (int i = 15; i < 19; ++i) if (!g_ascii_isxdigit(id[i])) return false;
+        return !g_ascii_strncasecmp(id+10, "05c4", 4) ||
+               !g_ascii_strncasecmp(id+10, "09cc", 4);
+    }
+    return discovery && (device_class & 0x1ffc) == 0x0508 &&
+           !strcmp(name, "Wireless Controller");
+}
+
+/* After pairing wait for SDP/GATT, including for pads without a PnP ID.
+ * Never auto-trust a device solely because of an advertised gamepad name. */
+bool bt_ds4_hid(GVariant *d)
+{
+    gboolean resolved = FALSE;
+    if (!bt_ds4_identity(d, false) ||
+        !g_variant_lookup(d, "ServicesResolved", "b", &resolved) || !resolved) return false;
+    g_autoptr(GVariant) uuids = g_variant_lookup_value(d, "UUIDs", G_VARIANT_TYPE_STRING_ARRAY);
+    if (!uuids) return false;
+    GVariantIter it;
+    g_variant_iter_init(&it, uuids);
+    const char *id;
+    while (g_variant_iter_next(&it, "&s", &id)) {
+        if (!g_ascii_strcasecmp(id, "00001124-0000-1000-8000-00805f9b34fb") ||
+            !g_ascii_strcasecmp(id, "00001812-0000-1000-8000-00805f9b34fb")) return true;
+    }
+    return false;
+}
+
+/* Startup also keeps a process-local pause for other peripherals. */
 static GHashTable *paused;
 
 void bt_pause(const char *address, bool pause)
@@ -117,14 +171,28 @@ void bt_snapshot(struct connections *out, GVariant *objects, GKeyFile *profiles)
         p->connected = flag(d, "Connected");
         p->trusted = flag(d, "Trusted");
         p->blocked = flag(d, "Blocked");
+        p->ds4 = bt_ds4_identity(d, false);
+        gint16 rssi;
+        p->ds4_candidate = !p->saved && !p->blocked &&
+            g_variant_lookup(d, "RSSI", "n", &rssi) && bt_ds4_identity(d, true);
         p->auto_connect = p->saved && p->trusted && profiles &&
-            g_key_file_get_boolean(profiles, GROUP, addr, NULL);
+            (g_key_file_has_key(profiles, GROUP, addr, NULL) ?
+             g_key_file_get_boolean(profiles, GROUP, addr, NULL) : p->ds4);
         p->auto_paused = p->auto_connect && paused && g_hash_table_contains(paused, addr);
         if (p->connected) {
             ++connected;
             g_autoptr(GVariant) level = g_variant_lookup_value(interfaces, "org.bluez.Battery1", NULL);
             p->battery_valid = level && g_variant_lookup(level, "Percentage", "y", &p->battery) &&
                                p->battery <= 100;
+            /* Classic HID may have no Battery1 interface. Only associate
+             * a supply with the same Bluetooth address as this peer. */
+            if (!p->battery_valid) {
+                int percent = ds4_pad_battery(addr);
+                if (percent >= 0) {
+                    p->battery = (guint8)percent;
+                    p->battery_valid = true;
+                }
+            }
         }
     }
     if (out->powered)

@@ -1,7 +1,10 @@
-/* Included once by in_sdl.c. Use Linux button codes for the Bluetooth
- * controller, independent of SDL 1.2 joystick enumeration and reconnects. */
+/* Included once by in_sdl.c. Use Linux button codes for USB and Bluetooth
+ * controllers, independent of SDL 1.2 joystick enumeration and reconnects. */
 #include <errno.h>
 #include <fcntl.h>
+#include <stdio.h>
+#include <string.h>
+#include <strings.h>
 #include <sys/inotify.h>
 #include <unistd.h>
 #include "gamepad.h"
@@ -11,30 +14,86 @@ static const SDLKey pad_keys[PAD_COUNT] = {
 	SDLK_m, SDLK_n, SDLK_v, SDLK_o, SDLK_s, SDLK_k, SDLK_q
 };
 
+/* The same DS4 may have a short Bluetooth name and a vendor-prefixed USB
+ * name. Keep exact legacy names for compatible pads with non-Sony IDs. */
+static int ds4_name(const char *name)
+{
+	return !strcasecmp(name, "Wireless Controller") ||
+	       !strcasecmp(name, "T113Boy Wireless Controller") ||
+	       !strcasecmp(name, "Pocket 74 DS4") ||
+	       !strcasecmp(name, "Sony Computer Entertainment Wireless Controller") ||
+	       !strcasecmp(name, "Sony Interactive Entertainment Wireless Controller") ||
+	       !strcasecmp(name, "DualShock 4 Wireless Controller") ||
+	       !strcasecmp(name, "DualShock 4");
+}
+
+static int ds4_id(unsigned vendor, unsigned product)
+{
+	return vendor == 0x054c && (product == 0x05c4 || product == 0x09cc || product == 0x0ba0);
+}
+
+/* The auxiliary nodes share the pad's VID/PID. Never open them on the
+ * game thread: closing an unrelated evdev descriptor can stall a frame. */
+static int pad_auxiliary(const char *name)
+{
+	return strstr(name, "Touchpad") || strstr(name, "Motion Sensors") ||
+	       strstr(name, "Accelerometer") || strstr(name, "Gyroscope");
+}
+
+static int pad_attribute(int i, const char *attr, char *out, size_t size)
+{
+	char path[80];
+	snprintf(path, sizeof(path), "/sys/class/input/event%d/device/%s", i, attr);
+	FILE *info = fopen(path, "r");
+	if (!info) return 0;
+	int ok = fgets(out, size, info) != NULL;
+	fclose(info);
+	if (ok) out[strcspn(out, "\r\n")] = 0;
+	return ok;
+}
+
+/* SDL 1.2 exposes only a name. Look up unfamiliar aliases by input ID
+ * during SDL enumeration and use the same selection for evdev hotplug. */
+enum { PAD_EVENT_LIMIT = 32 };
+static int pad_candidate(int i, const char *wanted)
+{
+	char name[128], id[16];
+	if (!pad_attribute(i, "name", name, sizeof(name))) return 0;
+	/* When filtering SDL, exclude Sony's auxiliary joystick nodes too.
+	 * When choosing the evdev pad, always skip those nodes. */
+	if (wanted ? strcmp(name, wanted) != 0 : pad_auxiliary(name)) return 0;
+	if (ds4_name(name)) return 1;
+	unsigned vendor, product;
+	return pad_attribute(i, "id/vendor", id, sizeof(id)) &&
+	       sscanf(id, "%4x", &vendor) == 1 && vendor == 0x054c &&
+	       pad_attribute(i, "id/product", id, sizeof(id)) &&
+	       sscanf(id, "%4x", &product) == 1 && ds4_id(vendor, product);
+}
+
 static int wireless_pad(const char *name)
 {
-	return name && strcmp(name, "Wireless Controller") == 0;
+	if (!name || !*name) return 0;
+	if (ds4_name(name)) return 1;
+	for (int i = 0; i < PAD_EVENT_LIMIT; i++)
+		if (pad_candidate(i, name)) return 1;
+	return 0;
 }
 
 static int open_pad(struct gamepad *pad)
 {
-	for (int i = 0; i < 32; i++) {
+	for (int i = 0; i < PAD_EVENT_LIMIT; i++) {
 		char path[48], name[128] = {0};
-		/* evdev_release waits for an RCU grace period per close. Probing
-		 * every input on the game thread freezes the T113 for ~280 ms.
-		 * Look up the name in sysfs, then recheck after open for hotplug. */
-		snprintf(path, sizeof(path), "/sys/class/input/event%d/device/name", i);
-		FILE *info = fopen(path, "r");
-		if (!info) continue;
-		int found = fgets(name, sizeof(name), info) != NULL;
-		fclose(info);
-		name[strcspn(name, "\n")] = 0;
-		if (!found || !wireless_pad(name)) continue;
+		if (!pad_candidate(i, NULL)) continue;
 		snprintf(path, sizeof(path), "/dev/input/event%d", i);
 		int fd = open(path, O_RDONLY | O_NONBLOCK | O_CLOEXEC);
 		if (fd < 0) continue;
+		/* Recheck the open descriptor in case the event number was reused.
+		 * pad_probe also requires both face buttons on this exact node. */
+		struct input_id id;
 		if (ioctl(fd, EVIOCGNAME(sizeof(name) - 1), name) >= 0 &&
-		    wireless_pad(name) && pad_probe(fd, pad)) {
+		    !pad_auxiliary(name) && (ds4_name(name) ||
+		    (!ioctl(fd, EVIOCGID, &id) && ds4_id(id.vendor, id.product))) &&
+		    pad_probe(fd, pad)) {
 			fprintf(stderr, "PicoArch: %s on %s\n", name, path);
 			return fd;
 		}

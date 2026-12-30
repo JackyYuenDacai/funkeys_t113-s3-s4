@@ -8,7 +8,7 @@ static enum { LIST, DETAILS, PASSWORD, CONFIRM, TRUST_PROMPT, KEY_PROMPT } scree
 static int selected, peer, layout;
 static int return_row;
 static char return_address[18];
-static bool busy, pairing, reclaiming;
+static bool busy, pairing, reclaiming, focus_refresh;
 static struct pair_prompt prompt;
 static char password[64];
 static const char *const names[] = {"Wi-Fi", "Bluetooth", "USB & FTP", "SSH remote"};
@@ -27,6 +27,8 @@ static void erase(void)
 static void run(enum operation op)
 {
     reclaiming = op == RECLAIM || op == FTP_STOP;
+    focus_refresh = op == PAIR_DS4 ||
+        (op == STATUS && screen == LIST && data.service == BLUETOOTH && data.powered && selected == 1);
     struct request r = {.service=data.service, .op=op, .enable=!data.powered};
     if (op == KEY_INSTALL) SET(r.fingerprint, "%s", data.fingerprint);
     if (screen == DETAILS || screen == CONFIRM || screen == TRUST_PROMPT) r.target = data.peers[peer];
@@ -50,7 +52,8 @@ static void run(enum operation op)
         data.service == WIFI ? "Joining network..." : "Connecting device...",
         "Disconnecting...", "Forgetting...", "Sharing SD data...", "Remounting SD data...",
         "Updating device trust...", "Updating auto reconnect...",
-        "Starting FTP...", "Stopping FTP...", "Reading public key...", "Authorizing key..."};
+        "Starting FTP...", "Stopping FTP...", "Reading public key...", "Authorizing key...",
+        [PAIR_DS4] = "Starting DS4 pairing..."};
     SET(data.message, "%s", messages[op]);
 }
 
@@ -98,6 +101,7 @@ bool connections_tick(void)
         data.message[0] = 0;
     } else return false;
     selected = layout = 0;
+    if (!busy && focus_refresh && data.powered) selected = 1; /* Repeated A refreshes without powering off. */
     if (!busy && data.service == WIFI_SSH && *data.fingerprint) screen = KEY_PROMPT;
     if (!busy && return_address[0] && data.service == BLUETOOTH && data.powered) {
         for (int i = 0; i < data.count; ++i) {
@@ -251,8 +255,9 @@ bool connections_key(enum key key)
     else if (code_entry() && key == WB_START) {
         selected = number_pad() ? 11 : 39;
         activate();
-    }
-    else {
+    } else if (key == WB_START && !busy && screen == LIST && data.service == BLUETOOTH && data.powered) {
+        run(PAIR_DS4);
+    } else {
         int n = rows(), step = 0;
         if (key == WB_UP || key == WB_DOWN) step = number_pad() ? 3 : connections_keyboard() ? 8 : 1;
         if (key == WB_LEFT || key == WB_RIGHT) step = !prompt.id && screen == LIST && n > GAME_ROWS ? GAME_ROWS : 1;
@@ -370,6 +375,7 @@ void connections_view(struct view *v)
             SET(v->cards[1].tag, "%s", p->trusted ? "Trusted" : "Off");
             const char *detail = !p->trusted ? "Trust this device first" :
                 p->auto_paused ? "Paused until Connect or a radio restart" :
+                p->ds4 ? "Retry in Startup and during games" :
                 "Retry in Startup after leaving Settings";
             card(v, 2, GI_REFRESH, "Auto reconnect", detail);
             SET(v->cards[2].tag, "%s", !p->auto_connect ? "Off" : p->auto_paused ? "Paused" : "On");
@@ -420,6 +426,8 @@ void connections_view(struct view *v)
             SET(v->indicator, "%d / %d", start / GAME_ROWS + 1, (rows()+GAME_ROWS-1)/GAME_ROWS);
             if (!*data.message) SET(v->hint, "Left / right changes page");
         }
+        if (!wifi && data.powered && !*data.message)
+            SET(v->hint, "%s     Start  Pair DS4", rows() > GAME_ROWS ? "Left / right  Page" : "A Select     B Back");
         for (int i=0; i<GAME_ROWS && i+start < rows(); i++) {
             int k = i+start;
             if (!k) card(v, i, GI_POWER, data.powered ? "Turn off" : "Turn on", names[data.service]);

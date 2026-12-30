@@ -15,6 +15,7 @@ static const struct {
     {"Demo keyboard", PAIR_DISPLAY, "000321"},
     {"Pairing request", PAIR_AUTHORIZE, ""}
 };
+enum { DEMO_DS4 = sizeof(devices) / sizeof(devices[0]) };
 
 static struct connections demo[4];
 static struct connections *current;
@@ -35,7 +36,7 @@ static void scan(void)
         current->peers[0] = (struct peer){.security=PSK, .name="Demo device", .signal=-55};
         return;
     }
-    current->count = sizeof(devices) / sizeof(devices[0]);
+    current->count = DEMO_DS4;
     for (int i=0; i<current->count; i++) {
         struct peer *p = &current->peers[i];
         snprintf(p->name, sizeof(p->name), "%s", devices[i].name);
@@ -54,7 +55,8 @@ static void change_link(const struct request *r)
         } else if (r->op == AUTO_RECONNECT && p->saved && p->trusted) {
             p->auto_connect = r->enable;
             p->auto_paused = false;
-        } else if (current->service == BLUETOOTH && r->op == JOIN && !p->saved && devices[i].kind != PAIR_NONE) {
+        } else if (current->service == BLUETOOTH && r->op == JOIN && !p->saved &&
+                   i < DEMO_DS4 && devices[i].kind != PAIR_NONE) {
             pairing = i;
             polls = 0;
             sequence++;
@@ -121,6 +123,15 @@ void connection_start(const struct request *r)
             }
         }
         if (r->op == SCAN) scan();
+        if (r->op == PAIR_DS4 && r->service == BLUETOOTH && current->powered) {
+            scan();
+            current->count = DEMO_DS4 + 1;
+            current->peers[DEMO_DS4] = (struct peer){
+                .name="Wireless Controller", .address="02:00:00:00:04:00", .ds4=true,
+                .connected=true, .saved=true, .trusted=true, .auto_connect=true
+            };
+            strcpy(current->message, "Hold SHARE + PS within 45 s, then Refresh");
+        }
         if (r->op == JOIN || r->op == DROP_LINK || r->op == FORGET ||
             r->op == TRUST_DEVICE || r->op == AUTO_RECONNECT) change_link(r);
     }

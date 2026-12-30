@@ -1,6 +1,6 @@
 #define _GNU_SOURCE
 #include "connections.h"
-#include "bt_devices.h"
+#include "bt_linux.h"
 #include "radio_sleep.h"
 #include "pair_agent.h"
 #include <openssl/evp.h>
@@ -10,7 +10,6 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <sys/mount.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/statvfs.h>
@@ -20,10 +19,6 @@
 #define SET(dst, ...) g_snprintf(dst, sizeof(dst), __VA_ARGS__)
 #define MSG(...) SET(out->message, __VA_ARGS__)
 #define SHARE_TOOL "/usr/local/sbin/share"
-#define ADAPTER BT_ADAPTER
-#define POWERED BT_ADAPTER_IFACE
-#define DEVICE BT_DEVICE_IFACE
-#define PROPERTIES "org.freedesktop.DBus.Properties"
 
 /* No shell or user-supplied arguments. */
 static bool command(char **argv)
@@ -89,23 +84,6 @@ static void storage(const struct request *r, struct connections *out)
     } else SET(out->status, "%s", out->shared ? "Shared with the PC" : "SD data unmounted");
 }
 
-/* Only the system services write their settings on the normally read-only
- * root. Close the write window before reporting the operation complete. */
-static bool begin_write(bool *restore)
-{
-    struct statvfs fs;
-    if (statvfs("/", &fs)) return false;
-    *restore = (fs.f_flag & ST_RDONLY) != 0;
-    return !*restore || !mount(NULL, "/", NULL, MS_REMOUNT, NULL);
-}
-
-static void end_write(bool restore, struct connections *out)
-{
-    if (!restore) return;
-    sync();
-    if (mount(NULL, "/", NULL, MS_REMOUNT | MS_RDONLY, NULL))
-        MSG("Could not restore read-only root");
-}
 
 /* Use the private datagram control socket. Passwords never appear in
  * process arguments, shell history, logs, or display snapshots. */
@@ -356,171 +334,6 @@ static void wifi(const struct request *r, struct connections *out)
     close(fd);
 }
 
-static GVariant *call(GDBusConnection *bus, const char *path, const char *iface,
-                      const char *method, GVariant *args)
-{
-    return g_dbus_connection_call_sync(bus, "org.bluez", path, iface, method,
-        args, NULL, G_DBUS_CALL_FLAGS_NONE, 8000, NULL, NULL);
-}
-
-static bool action(GDBusConnection *bus, const char *path, const char *iface,
-                   const char *method, GVariant *args)
-{
-    g_autoptr(GVariant) result = call(bus, path, iface, method, args);
-    return result != NULL;
-}
-
-static bool adapter_power(GDBusConnection *bus, bool enabled)
-{
-    return action(bus, ADAPTER, PROPERTIES, "Set",
-                  g_variant_new("(ssv)", POWERED, "Powered", g_variant_new_boolean(enabled)));
-}
-
-static bool pairable(GDBusConnection *bus, bool enabled)
-{
-    return action(bus, ADAPTER, PROPERTIES, "Set",
-                  g_variant_new("(ssv)", POWERED, "Pairable", g_variant_new_boolean(enabled)));
-}
-
-/* The T113 kernel forces No Bonding if the adapter isn't pairable, even
- * for an outgoing Pair request. Restore its original mode after Pair. */
-static bool pair_device(GDBusConnection *bus, const char *path, struct connections *out)
-{
-    g_autoptr(GVariant) reply = call(bus, ADAPTER, PROPERTIES, "Get",
-                                    g_variant_new("(ss)", POWERED, "Pairable"));
-    if (!reply) { MSG("Could not read Bluetooth pairing mode"); return false; }
-    g_autoptr(GVariant) value = NULL;
-    g_variant_get(reply, "(v)", &value);
-    bool restore = !g_variant_get_boolean(value);
-    if (restore && !pairable(bus, true)) {
-        MSG("Could not enable Bluetooth pairing");
-        return false;
-    }
-    bool paired = pair_agent_run(bus, path, out->message, sizeof(out->message));
-    if (restore && !pairable(bus, false)) MSG("Could not turn off pairing mode");
-    return paired;
-}
-
-static char *device_info(GDBusConnection *bus, const char *device)
-{
-    g_autoptr(GVariant) reply = call(bus, ADAPTER, PROPERTIES, "Get",
-                                    g_variant_new("(ss)", POWERED, "Address"));
-    if (!reply) return NULL;
-    g_autoptr(GVariant) value = NULL;
-    g_variant_get(reply, "(v)", &value);
-    return g_variant_is_of_type(value, G_VARIANT_TYPE_STRING) ?
-        bt_info_path(g_variant_get_string(value, NULL), device) : NULL;
-}
-
-/* BlueZ 5.55 acknowledges Trusted before its idle callback replaces the
- * device info file. Check metadata only, never read the link keys. */
-static void set_trust(GDBusConnection *bus, const struct request *r, struct connections *out,
-                      const char *info)
-{
-    struct stat before, after;
-    bool existed = info && stat(info, &before) == 0;
-    if (!action(bus, r->target.device_path, PROPERTIES, "Set",
-                g_variant_new("(ssv)", DEVICE, "Trusted", g_variant_new_boolean(r->enable)))) {
-        MSG("Could not update device trust");
-        return;
-    }
-    for (int i = 0; i < 40; ++i) {
-        g_usleep(25000);
-        if (info && stat(info, &after) == 0 && after.st_size > 0 &&
-            (!existed || before.st_ino != after.st_ino || before.st_size != after.st_size ||
-             before.st_mtime != after.st_mtime)) return;
-    }
-    MSG("Trust changed. Could not confirm storage.");
-}
-
-static void update_device(GDBusConnection *bus, const struct request *r, struct connections *out)
-{
-    const char *path = r->target.device_path, *addr = r->target.address;
-    g_autoptr(GVariant) reply = call(bus, path, PROPERTIES, "GetAll", g_variant_new("(s)", DEVICE));
-    g_autoptr(GVariant) props = reply ? g_variant_get_child_value(reply, 0) : NULL;
-    if (!bt_can_update(r, props)) {
-        MSG("Device unavailable or changed. Refresh and retry.");
-        return;
-    }
-    g_autofree char *info = r->op == TRUST_DEVICE ? device_info(bus, addr) : NULL;
-    bool restore;
-    if (!begin_write(&restore)) { MSG("Cannot save Bluetooth settings"); return; }
-
-    /* Only an explicit opt-in can enable a future connection. Removing a
-     * bond or changing trust never carries over an old reconnect preference. */
-    bool saved = bt_profiles_update(BT_PROFILES, addr, r->op == AUTO_RECONNECT && r->enable);
-    if (saved) bt_pause(addr, false);
-    if (r->op == FORGET) {
-        if (!action(bus, ADAPTER, POWERED, "RemoveDevice", g_variant_new("(o)", path)))
-            MSG("Could not remove device");
-    } else if (r->op == TRUST_DEVICE && (saved || !r->enable)) {
-        set_trust(bus, r, out, info);
-    }
-    if (!saved && !*out->message) MSG("Cannot save auto reconnect settings");
-    end_write(restore, out);
-}
-
-static void read_devices(GDBusConnection *bus, struct connections *out, GKeyFile *profiles,
-                         GCancellable *cancel)
-{
-    g_autoptr(GVariant) reply = g_dbus_connection_call_sync(bus, "org.bluez", "/",
-        "org.freedesktop.DBus.ObjectManager", "GetManagedObjects", NULL,
-        G_VARIANT_TYPE("(a{oa{sa{sv}}})"), 0, 8000, cancel, NULL);
-    if (!reply) return;
-    g_autoptr(GVariant) objects = g_variant_get_child_value(reply, 0);
-    bt_snapshot(out, objects, profiles);
-}
-
-static void bluetooth(const struct request *r, struct connections *out)
-{
-    SET(out->status, "Bluetooth controller unavailable");
-    g_autoptr(GDBusConnection) bus = g_bus_get_sync(G_BUS_TYPE_SYSTEM, NULL, NULL);
-    if (!bus) return;
-    if (r->op == POWER) {
-        if (!adapter_power(bus, r->enable)) MSG("Power change failed");
-        else if (r->enable) bt_resume_all();
-    } else if (r->op == SCAN) {
-        if (action(bus, ADAPTER, POWERED, "StartDiscovery", NULL)) {
-            g_usleep(6000000);
-            action(bus, ADAPTER, POWERED, "StopDiscovery", NULL);
-        } else MSG("Discovery failed. Check Bluetooth power.");
-    } else if (r->op == JOIN || r->op == FORGET || r->op == DROP_LINK ||
-               r->op == TRUST_DEVICE || r->op == AUTO_RECONNECT) {
-        /* LE identity resolution can change Address while the object path stays put. */
-        const char *path = r->target.device_path;
-        if (!g_str_has_prefix(path, ADAPTER "/dev_") || !g_variant_is_object_path(path)) {
-            MSG("Invalid Bluetooth device");
-            return;
-        }
-        bool paired = r->target.saved;
-        if (r->op == FORGET || r->op == TRUST_DEVICE || r->op == AUTO_RECONNECT) {
-            update_device(bus, r, out);
-        } else if (r->op == JOIN && !paired) {
-            bool restore;
-            if (!begin_write(&restore)) { MSG("Cannot save pairing settings"); return; }
-            paired = pair_device(bus, path, out);
-            if (paired) {
-                /* Only a new, locally requested bond gets automatic trust.
-                 * Revalidate its address and paired/blocked state through
-                 * the same path as manual trust before restoring read-only. */
-                struct request trust = {.service=BLUETOOTH, .op=TRUST_DEVICE,
-                                        .enable=true, .target=r->target};
-                trust.target.saved = true;
-                update_device(bus, &trust, out);
-            }
-            end_write(restore, out);
-        }
-        if (r->op == DROP_LINK || r->op == JOIN)
-            bt_pause(r->target.address, r->op == DROP_LINK && r->target.auto_connect);
-        if (r->op == JOIN && paired && !action(bus, path, DEVICE, "Connect", NULL) && !*out->message)
-            MSG("Paired. Could not open a device profile.");
-        if (r->op == DROP_LINK && !action(bus, path, DEVICE, "Disconnect", NULL))
-            MSG("Disconnect failed");
-    }
-    g_autoptr(GKeyFile) profiles = bt_profiles_load(BT_PROFILES);
-    read_devices(bus, out, profiles, NULL);
-    if (r->op == SCAN && !out->count && !out->message[0]) MSG("No devices found");
-}
 
 /* One request at a time. Publish only completed snapshots. */
 static GThread *thread;
@@ -582,18 +395,13 @@ static bool bt_suspend(void)
 {
     g_autoptr(GDBusConnection) bus = g_bus_get_sync(G_BUS_TYPE_SYSTEM, NULL, NULL);
     if (!bus) return false;
-    g_autoptr(GVariant) reply = call(bus, ADAPTER, PROPERTIES, "Get",
-                                    g_variant_new("(ss)", POWERED, "Powered"));
-    if (!reply) return false;
-    g_autoptr(GVariant) value = NULL;
-    g_variant_get(reply, "(v)", &value);
-    return g_variant_get_boolean(value) && adapter_power(bus, false);
+    return bt_suspend_adapter(bus);
 }
 
 static bool bt_resume(void)
 {
     g_autoptr(GDBusConnection) bus = g_bus_get_sync(G_BUS_TYPE_SYSTEM, NULL, NULL);
-    return bus && adapter_power(bus, true);
+    return bus && bt_power(bus, true);
 }
 
 static struct sleep_radio wlan = {.suspend=wifi_suspend, .resume=wifi_resume};
@@ -643,9 +451,9 @@ static gpointer reconnect(gpointer arg)
         for (int i = 0; list.powered && i < list.count; ++i) {
             if (g_cancellable_is_cancelled(cancel)) break;
             const struct peer *p = &list.peers[i];
-            if (!should_reconnect(p)) continue;
+            if (!should_reconnect(p) || (p->ds4 && bt_ds4_running())) continue;
             g_autoptr(GVariant) reply = g_dbus_connection_call_sync(bus, "org.bluez",
-                p->device_path, DEVICE, "Connect", NULL, G_VARIANT_TYPE_UNIT, 0, 8000, cancel, NULL);
+                p->device_path, BT_DEVICE_IFACE, "Connect", NULL, G_VARIANT_TYPE_UNIT, 0, 8000, cancel, NULL);
             (void)reply;
         }
     }
@@ -685,8 +493,16 @@ static gpointer worker(gpointer arg)
     if (r->service == BLUETOOTH) radio_wait(&bt);
     else radio_wait(&wlan);
     result = (struct connections){.service=r->service};
-    if (r->service == WIFI) wifi(r, &result);
-    else if (r->service == BLUETOOTH) bluetooth(r, &result);
+    if (r->service == WIFI || r->service == BLUETOOTH) {
+        /* Serialize foreground changes with a cable-initiated pairing. */
+        bool changes = r->op != STATUS && r->op != SCAN && r->op != PAIR_DS4;
+        int lock = changes ? bt_lock(BT_WORKER_LOCK) : -1;
+        if (changes && lock < 0)
+            SET(result.message, "Controller pairing in progress. Retry shortly.");
+        else if (r->service == WIFI) wifi(r, &result);
+        else bluetooth(r, &result);
+        if (lock >= 0) close(lock);
+    }
     else if (r->service == WIFI_SSH) {
         connection_ssh(r, &result);
         if (r->op == KEY_PREVIEW || r->op == KEY_INSTALL) {
