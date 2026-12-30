@@ -210,7 +210,9 @@ int adjust_control(enum action action)
         value=old ? 0 : previous;
     }
     value = value < 0 ? 0 : value > 100 ? 100 : value;
-    if (value == old) return old;
+    /* At zero, a further Volume Down can restore the hardware mute
+     * after ALSA has reloaded its card settings. */
+    if (value == old && value != 0) return old;
     char arg[8];
     snprintf(arg, sizeof(arg), "%d", value);
     pid_t pid = fork();
