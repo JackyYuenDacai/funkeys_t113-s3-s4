@@ -15,6 +15,10 @@ STEWARD_NDS_EXTRA_DOWNLOADS = \
 	$(STEWARD_NDS_POOL)/j/json-c/libjson-c-dev_0.15-2build4_armhf.deb
 
 define STEWARD_NDS_BUILD_CMDS
+	$(INSTALL) -m 0644 "$(STEWARD_NDS_PKGDIR)/t113_nds_menu.h" "$(@D)/t113/"
+	$(HOSTCC) -std=gnu11 -O2 -Wall -Wextra -Werror -I"$(@D)/t113" \
+		"$(STEWARD_NDS_PKGDIR)/test_nds_menu.c" -o "$(@D)/test-nds-menu"
+	"$(@D)/test-nds-menu"
 	set -e; for f in $(notdir $(STEWARD_NDS_EXTRA_DOWNLOADS)); do \
 		dpkg-deb -x "$(STEWARD_NDS_DL_DIR)/$$f" "$(@D)/armhf"; \
 	done

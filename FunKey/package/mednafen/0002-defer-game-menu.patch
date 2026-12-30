@@ -1,0 +1,24 @@
+Subject: [PATCH] Defer game menu actions until the end of the frame
+
+--- a/src/drivers/input.cpp
++++ b/src/drivers/input.cpp
+@@ -822,2 +822,3 @@
+ //static InputConfigurator *IConfigurator = NULL;
++static bool pending_menu;
+ static int (*EventHook)(const SDL_Event *event) = NULL;
+@@ -842,4 +843,3 @@
+    if(s == SDLK_q){
+-    printf("Launching menu\n");
+-    run_menu_loop();
++    pending_menu = true;
+     break;
+@@ -1538,2 +1538,9 @@
+ {
++ // Never load a checkpoint or reset the core from MDFND_MidSync().
++ if(!VirtualDevicesOnly && pending_menu)
++ {
++  pending_menu = false;
++  run_menu_loop();
++ }
++
+  static unsigned int rapid=0;

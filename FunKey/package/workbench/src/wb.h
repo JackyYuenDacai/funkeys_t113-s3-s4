@@ -31,7 +31,7 @@ enum power_choice { SCREEN_SLEEP, RESTART, POWER_OFF, POWER_ACTIONS, AUTO_SLEEP 
 enum dialog { DIALOG_NONE, DIALOG_RESTART, DIALOG_OFF, DIALOG_EXIT,
               DIALOG_OVERWRITE, DIALOG_LOAD, DIALOG_RESET_GAME };
 /* The first five quick actions are shared with the system menu. */
-enum { PICO_SAVE = 5, PICO_LOAD, PICO_RESTART, PICO_EXIT, PICO_SLOT, PICO_SLOTS = 9 };
+enum { GAME_SAVE = 5, GAME_LOAD, GAME_RESTART, GAME_EXIT, GAME_SLOT, GAME_SLOTS = 9 };
 struct game_card {
     enum game_icon icon;
     char detail[96], tag[18];
@@ -43,9 +43,8 @@ struct view {
     int volume, controller_battery;
     int brightness, gesture_page;
     enum dialog dialog;
-    bool in_game, legacy_menu, loading;
-    bool pico_menu;
-    int pico_slot, pico_mask;
+    bool in_game, loading;
+    int game_slot, game_mask;
     bool music, playing;
     int track;
     bool low_battery;
@@ -67,12 +66,11 @@ void wb_tick(void);
 void wb_home(void);
 void wb_system_menu(void);
 void wb_shortcut(char command);
-void wb_game_menu(bool legacy, bool can_return);
-/* -1 disables states. Otherwise bits 0..8 indicate occupied manual slots. */
-void wb_pico_menu(bool can_return, int occupied_mask);
+/* Return goes back to Startup, Exit closes a standalone game.
+ * -1 disables states. Otherwise bits 0..8 indicate occupied manual slots. */
+void wb_game_menu(bool can_return, bool can_exit, bool can_reset, int occupied_mask);
 /* 0 resumes, 10+n saves, 20+n loads and 30 restarts the game. */
-int wb_pico_action(void);
-bool wb_native_requested(void);
+int wb_game_action(void);
 bool wb_return_requested(void);
 bool wb_done(void);
 bool wb_sleeping(void);

@@ -361,13 +361,59 @@ static void power_menu(void)
     wb_shutdown();
 }
 
-static void pico_menu(void)
+static void test_game_menu(void)
 {
+    /* A classic front end gets only Resume and the two system controls. */
     wb_init();
-    wb_pico_menu(true, 0);
+    wb_game_menu(false, false, false, -1);
+    assert(render_row_at(200,901)<0 && render_row_at(820,901)<0);
+    wb_tap(200,901); /* Former native-menu shortcut. */
+    wb_shortcut('H');
+    assert(!wb_done() && render_row_at(840,612)<0);
+    int initial = picture_level();
+    press(WB_UP); press(WB_A); /* Last available button is brightness +. */
+    assert(picture_level()>initial && !wb_done());
+    press(WB_LEFT); press(WB_A);
+    assert(picture_level()==initial);
+    press(WB_DOWN); press(WB_A); /* Wrap to Resume. */
+    assert(wb_done() && !wb_return_requested() && !wb_game_action());
+    wb_shutdown();
+
+    /* A standalone game may exit without Startup or a state/reset backend. */
+    wb_init();
+    wb_game_menu(false, true, false, -1);
+    assert(render_row_at(320,445)<0 && render_row_at(540,620)<0);
+    assert(render_row_at(200,901)==GAME_EXIT && render_row_at(840,901)==GAME_EXIT);
+    press(WB_UP); press(WB_LEFT); press(WB_A);
+    press(WB_A); /* Defaults to Cancel. */
+    assert(!wb_done() && !wb_return_requested());
+    press(WB_A); press(WB_RIGHT); press(WB_A);
+    assert(wb_done() && wb_return_requested() && !wb_game_action());
+    wb_shutdown();
+
+    /* Save states, reset and exit are independent capabilities. */
+    wb_init();
+    wb_game_menu(true, false, false, 1);
+    assert(render_row_at(820,445)==GAME_LOAD && render_row_at(200,1010)==GAME_EXIT);
+    wb_tap(200,1010); wb_tap(200,1010);
+    assert(!wb_done() && !wb_return_requested());
+    wb_tap(840,612);
+    assert(wb_done() && wb_return_requested() && !wb_game_action());
+    wb_shutdown();
+    wb_init();
+    wb_game_menu(false, false, true, -1);
+    assert(render_row_at(840,901)==GAME_RESTART);
+    wb_shortcut('H'); /* Exit is unavailable, including via the gesture. */
+    press(WB_UP); press(WB_RIGHT); press(WB_A);
+    press(WB_RIGHT); press(WB_A);
+    assert(wb_done() && wb_game_action()==30 && !wb_return_requested() && !restarts);
+    wb_shutdown();
+
+    wb_init();
+    wb_game_menu(true, true, true, 0);
     assert(render_row_at(820,445)<0); /* Cannot load an empty slot. */
     wb_tap(820,445);
-    assert(!wb_done() && !wb_pico_action());
+    assert(!wb_done() && !wb_game_action());
     int before = picture_level();
     wb_tap(950,750); wb_tap(100,750); /* Volume */
     wb_tap(950,870);
@@ -375,61 +421,61 @@ static void pico_menu(void)
     wb_tap(100,870);
     assert(picture_level()==before);
     press(WB_B);
-    assert(wb_done() && !wb_pico_action() && !wb_native_requested() && !wb_return_requested());
+    assert(wb_done() && !wb_game_action() && !wb_return_requested());
     wb_shutdown();
 
     for (int i=0; i<9; ++i) {
         wb_init();
-        wb_pico_menu(true, 0);
+        wb_game_menu(true, true, true, 0);
         wb_tap(80+i*115,620);
-        assert(!wb_done() && !wb_pico_action());
+        assert(!wb_done() && !wb_game_action());
         wb_tap(220,445); /* Empty slot can be saved immediately. */
-        assert(wb_done() && wb_pico_action()==10+i && !wb_native_requested());
+        assert(wb_done() && wb_game_action()==10+i);
         wb_shutdown();
     }
 
     wb_init();
-    wb_pico_menu(true, 1);
+    wb_game_menu(true, true, true, 1);
     press(WB_DOWN); press(WB_A); /* Overwrite */
     press(WB_A); /* Defaults to Cancel. */
-    assert(!wb_done() && !wb_pico_action());
+    assert(!wb_done() && !wb_game_action());
     press(WB_A); press(WB_RIGHT); press(WB_A);
-    assert(wb_done() && wb_pico_action()==10);
+    assert(wb_done() && wb_game_action()==10);
     wb_shutdown();
 
     wb_init();
-    wb_pico_menu(true, 1 << 8);
+    wb_game_menu(true, true, true, 1 << 8);
     press(WB_DOWN); press(WB_DOWN); press(WB_LEFT); /* Wrap to slot 9. */
     press(WB_A);
-    assert(render_row_at(820,445)==PICO_LOAD);
+    assert(render_row_at(820,445)==GAME_LOAD);
     wb_tap(820,445); wb_tap(820,445); /* No click-through to confirm. */
-    assert(!wb_done() && !wb_pico_action());
+    assert(!wb_done() && !wb_game_action());
     press(WB_RIGHT); press(WB_B);
-    assert(!wb_done() && !wb_pico_action());
+    assert(!wb_done() && !wb_game_action());
     press(WB_A); press(WB_RIGHT); press(WB_A);
-    assert(wb_done() && wb_pico_action()==28 && !wb_return_requested());
+    assert(wb_done() && wb_game_action()==28 && !wb_return_requested());
     wb_shutdown();
 
     wb_init();
-    wb_pico_menu(true, -1);
+    wb_game_menu(true, true, true, -1);
     assert(render_row_at(320,445)<0 && render_row_at(540,620)<0);
     press(WB_UP); press(WB_LEFT); press(WB_A); /* Restart */
     press(WB_A);
-    assert(!wb_done() && !wb_pico_action());
+    assert(!wb_done() && !wb_game_action());
     press(WB_A); press(WB_RIGHT); press(WB_A);
-    assert(wb_done() && wb_pico_action()==30 && !wb_return_requested() && !restarts);
+    assert(wb_done() && wb_game_action()==30 && !wb_return_requested() && !restarts);
     wb_shutdown();
 
     for (int home=0; home<=1; ++home) {
         wb_init();
-        wb_pico_menu(home, 1);
+        wb_game_menu(home, true, true, 1);
         wb_shortcut('H');
         press(WB_A);
         assert(!wb_done() && !wb_return_requested());
         wb_tap(840,1010); wb_tap(840,1010);
         assert(!wb_done() && !wb_return_requested());
         wb_tap(840,612);
-        assert(wb_done() && wb_return_requested() && !wb_native_requested() && !wb_pico_action());
+        assert(wb_done() && wb_return_requested() && !wb_game_action());
         wb_shutdown();
     }
 }
@@ -581,39 +627,7 @@ int main(int argc, char **argv)
     assert(!wb_done() && !wb_resume_requested() && !strcmp(page.title,"Emulators"));
     wb_shutdown();
     wb_init();
-    wb_game_menu(true, false);
-    press(WB_UP); /* last item delegates to the native menu */
-    press(WB_A);
-    assert(wb_done() && wb_native_requested());
-    wb_shutdown();
-    wb_init();
-    wb_game_menu(false, false);
-    wb_tap(200, 901); /* no legacy shortcut on DraStic */
-    assert(!wb_done() && !wb_native_requested());
-    wb_system_menu();
-    assert(wb_done() && !wb_native_requested());
-    wb_shutdown();
-    wb_init();
-    wb_game_menu(true, true);
-    press(WB_UP); press(WB_A); /* Return to startup */
-    press(WB_A); /* defaults to Cancel */
-    assert(!wb_done() && !wb_return_requested());
-    press(WB_A); press(WB_B);
-    press(WB_LEFT); press(WB_A); /* Emulator menu still available */
-    assert(wb_done() && wb_native_requested() && !wb_return_requested());
-    wb_shutdown();
-    for (int legacy = 0; legacy <= 1; ++legacy) {
-        wb_init();
-        wb_game_menu(legacy, true);
-        wb_tap(840, 912);
-        wb_tap(840, 912); /* repeating tap cannot exit */
-        assert(!wb_done() && !wb_return_requested());
-        wb_tap(840, 612);
-        assert(wb_done() && wb_return_requested() && !wb_native_requested());
-        wb_shutdown();
-    }
-    wb_init();
-    wb_game_menu(true, true);
+    wb_game_menu(true, false, false, -1);
     press(WB_UP); press(WB_A);
     wb_system_menu();
     assert(wb_done() && !wb_return_requested());
@@ -671,7 +685,7 @@ int main(int argc, char **argv)
     check_chart();
     wb_shutdown();
     wb_init();
-    wb_game_menu(true,true);
+    wb_game_menu(true, false, false, -1);
     wb_shortcut('H');
     press(WB_A);
     assert(!wb_done() && !wb_return_requested());
@@ -679,7 +693,7 @@ int main(int argc, char **argv)
     press(WB_RIGHT); press(WB_A);
     assert(wb_done() && wb_return_requested());
     wb_shutdown();
-    pico_menu();
+    test_game_menu();
     power_menu();
     lv_mem_monitor_t mem;
     lv_mem_monitor(&mem);

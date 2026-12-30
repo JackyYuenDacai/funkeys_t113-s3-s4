@@ -129,7 +129,8 @@ static void dispatch(enum gesture g)
         if (!screenshot()) fprintf(stderr,"Cannot save Gallery screenshot\n");
     } else if (a == SYSTEM_MENU || a == TO_STARTUP || a == OPEN_POWER || a == OPEN_SETTINGS) {
         char cmd = a == TO_STARTUP ? 'H' : a == OPEN_POWER ? 'P' : a == OPEN_SETTINGS ? 'S' : 'M';
-        if (launcher_menu(cmd) == -ECONNREFUSED) game_menu(a == TO_STARTUP);
+        int rc = launcher_menu(cmd);
+        if (rc == -ECONNREFUSED || rc == -ENOENT) game_menu(a == TO_STARTUP);
     } else if (a != DISABLED) {
         adjust_control(a);
         launcher_menu('I');
@@ -140,8 +141,7 @@ static void dispatch(enum gesture g)
  * revalidates the running emulator and restores it on menu failure. */
 static void check_game_battery(void)
 {
-    bool legacy;
-    int pid = overlay_target(&legacy);
+    int pid = overlay_target();
     if (pid <= 1) return;
     battery_tick();
     if (battery_warning_due(pid)) game_menu(false);

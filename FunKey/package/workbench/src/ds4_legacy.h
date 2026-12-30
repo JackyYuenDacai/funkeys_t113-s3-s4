@@ -2,21 +2,27 @@
 #define T113_DS4_LEGACY_H
 
 #include "gamepad.h"
+#include "legacy_games.h"
 #include <stddef.h>
 #include <string.h>
 
-/* These SDL 1.2 games use the original FunKey keyboard layout. Startup,
- * PicoArch, DraStic and Miyoo64 handle controllers themselves. */
+/* Stopped games belong to the overlay. */
 static inline bool ds4_legacy_game(const char *exe, char state)
 {
-    static const char *const programs[] = {
-        "/usr/games/gpsp", "/usr/games/sdlgnuboy", "/usr/games/fceux",
-        "/usr/games/psnes", "/usr/games/pcsx", "/usr/games/PicoDrive",
-        "/usr/games/mednafen"
-    };
-    if (state != 'R' && state != 'S') return false;
-    for (size_t i = 0; i < sizeof(programs)/sizeof(*programs); ++i)
-        if (!strcmp(exe, programs[i])) return true;
+    return (state == 'R' || state == 'S') && legacy_game_exe(exe);
+}
+
+/* Combine both Menu buttons into one press. Never translate other onboard
+ * controls, or game buttons from a controller that we haven't grabbed. */
+static inline bool ds4_legacy_route(unsigned pad, unsigned onboard, bool grabbed,
+                                    bool hooked, unsigned *keys)
+{
+    const unsigned menu = 1u << PAD_MENU;
+    if ((pad | onboard) & menu) {
+        *keys = hooked ? menu : 0;
+        return !hooked; /* Hand off immediately to the supervised overlay. */
+    }
+    *keys = grabbed ? pad : 0;
     return false;
 }
 

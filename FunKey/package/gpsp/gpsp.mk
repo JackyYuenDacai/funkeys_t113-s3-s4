@@ -24,6 +24,20 @@ GPSP_CFLAGS += $(GPSP_SDL_CFLAGS)
 GPSP_LIBS += $(GPSP_SDL_LIBS)
 GPSP_LIBS += -lSDL_ttf -lSDL_image -ldl -lpthread -lz
 
+ifeq ($(BR2_PACKAGE_WORKBENCH),y)
+GPSP_CFLAGS += -DT113BOY_MENU
+define GPSP_INSTALL_GAME_MENU
+	$(INSTALL) -m 0644 $(BR2_EXTERNAL_FUNKEY_PATH)/package/workbench/legacy_menu.h $(@D)/t113_legacy_menu.h
+	$(INSTALL) -m 0644 $(GPSP_PKGDIR)/t113_menu.c $(@D)/menu.c
+endef
+GPSP_PRE_BUILD_HOOKS += GPSP_INSTALL_GAME_MENU
+
+define GPSP_INSTALL_MENU_MARKER
+	$(INSTALL) -D -m 0644 /dev/null $(TARGET_DIR)/usr/share/t113boy/menus/gpsp
+endef
+GPSP_POST_INSTALL_TARGET_HOOKS += GPSP_INSTALL_MENU_MARKER
+endif
+
 define GPSP_BUILD_CMDS
 	(cd $(@D)/chip; \
 	sed -i -e 's/-gcc/gcc/g' Makefile; \

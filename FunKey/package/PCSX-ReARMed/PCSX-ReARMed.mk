@@ -47,6 +47,19 @@ define PCSX_REARMED_INSTALL_TARGET_CMDS
 	$(INSTALL) -m 0755 $(@D)/pcsx $(TARGET_DIR)/usr/games/pcsx
 endef
 
+ifeq ($(BR2_PACKAGE_WORKBENCH),y)
+PCSX_REARMED_CFLAGS += -DT113BOY_MENU
+define PCSX_REARMED_INSTALL_MENU_HEADER
+	$(INSTALL) -m 0644 $(BR2_EXTERNAL_FUNKEY_PATH)/package/workbench/legacy_menu.h $(@D)/frontend/t113_legacy_menu.h
+endef
+PCSX_REARMED_PRE_BUILD_HOOKS += PCSX_REARMED_INSTALL_MENU_HEADER
+
+define PCSX_REARMED_INSTALL_MENU_MARKER
+	$(INSTALL) -D -m 0644 /dev/null $(TARGET_DIR)/usr/share/t113boy/menus/pcsx
+endef
+PCSX_REARMED_POST_INSTALL_TARGET_HOOKS += PCSX_REARMED_INSTALL_MENU_MARKER
+endif
+
 define PCSX_REARMED_CREATE_OPK
 	$(INSTALL) -d -m 0755 $(TARGET_DIR)/usr/local/share/OPKs/Emulators
 	$(HOST_DIR)/usr/bin/mksquashfs $(PCSX_REARMED_PKGDIR)/opk/ps1 $(TARGET_DIR)/usr/local/share/OPKs/Emulators/ps1_pcsx_funkey-s.opk -all-root -noappend -no-exports -no-xattrs

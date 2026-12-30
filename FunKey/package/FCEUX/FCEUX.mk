@@ -31,6 +31,22 @@ FCEUX_LDFLAGS += $(FCEUX_CFLAGS) \
 FCEUX_LIBS +=  $(shell $(STAGING_DIR)/usr/bin/sdl-config --libs)
 FCEUX_LIBS += -lSDL -lSDL_image -lSDL_ttf -lpng  -lm -lz
 
+ifeq ($(BR2_PACKAGE_WORKBENCH),y)
+# The pinned cheat reader compares the pointer returned by fgets to an
+# integer. Use a null check on newer C++ compilers and preserve its CRLF.
+define FCEUX_T113_MENU
+	$(SED) 's/fgets(linebuf,2048,fp)>0/fgets(linebuf,2048,fp)!=NULL/' $(@D)/src/cheat.cpp
+	$(INSTALL) -m 0644 $(BR2_EXTERNAL_FUNKEY_PATH)/package/workbench/legacy_menu.h $(@D)/src/drivers/dingux-sdl/t113_legacy_menu.h
+	$(INSTALL) -m 0644 $(FCEUX_PKGDIR)/t113_menu.cpp $(@D)/src/drivers/dingux-sdl/menu.cpp
+endef
+FCEUX_PRE_BUILD_HOOKS += FCEUX_T113_MENU
+
+define FCEUX_T113_MENU_MARKER
+	$(INSTALL) -D -m 0644 /dev/null $(TARGET_DIR)/usr/share/t113boy/menus/fceux
+endef
+FCEUX_POST_INSTALL_TARGET_HOOKS += FCEUX_T113_MENU_MARKER
+endif
+
 define FCEUX_BUILD_CMDS
 	(cd $(@D); \
 	cp -f $(@D)/../../../package/FCEUX/backdrop.png $(@D)/fceux; \

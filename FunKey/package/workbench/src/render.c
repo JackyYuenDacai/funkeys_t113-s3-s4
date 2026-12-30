@@ -434,17 +434,21 @@ static lv_area_t action_area(int i)
     } else if(current==PAGE_POWER && i<3) {
         return rect(28+i*348,324,328,392);
     } else if(current==PAGE_QUICK) {
-        if (model.pico_menu) {
-            bool slots = model.pico_mask >= 0;
-            if (i == PICO_RESTART || i == PICO_EXIT)
-                return rect(i == PICO_RESTART ? 28 : 550, slots ? 951 : 792, 502, slots ? 127 : 237);
+        if (model.in_game) {
+            bool slots = model.game_mask >= 0;
+            if (i == GAME_RESTART || i == GAME_EXIT) {
+                if (!model.lines[i][0]) return rect(-2,-2,1,1);
+                bool both = model.lines[GAME_RESTART][0] && model.lines[GAME_EXIT][0];
+                return rect(both && i == GAME_EXIT ? 550 : 28, slots ? 951 : 792,
+                            both ? 502 : 1024, slots ? 127 : 237);
+            }
             if (slots) {
                 if (!i) return rect(28,267,1024,114);
                 if (i <= 4) return rect(i%2 ? 28 : 878,686+(i-1)/2*132,174,116);
                 /* Keep both state buttons clear of the confirmation targets. */
-                if (i == PICO_SAVE || i == PICO_LOAD) return rect(i == PICO_SAVE ? 28 : 550,396,502,104);
-                if (i >= PICO_SLOT && i < PICO_SLOT + PICO_SLOTS)
-                    return rect(29+(i-PICO_SLOT)*115,574,102,96);
+                if (i == GAME_SAVE || i == GAME_LOAD) return rect(i == GAME_SAVE ? 28 : 550,396,502,104);
+                if (i >= GAME_SLOT && i < GAME_SLOT + GAME_SLOTS)
+                    return rect(29+(i-GAME_SLOT)*115,574,102,96);
             }
             if (i > 4) return rect(-2,-2,1,1);
         }
@@ -479,9 +483,9 @@ int render_tile_at(int x, int y)
 
 int render_row_at(int x,int y)
 {
-    if (current==PAGE_QUICK && model.pico_menu) {
-        for (int i=0; i<PICO_SLOT + PICO_SLOTS; ++i) {
-            if (i==PICO_LOAD && !(model.pico_mask & (1 << model.pico_slot))) continue;
+    if (current==PAGE_QUICK && model.in_game) {
+        for (int i=0; i<GAME_SLOT + GAME_SLOTS; ++i) {
+            if (i==GAME_LOAD && !(model.game_mask & (1 << model.game_slot))) continue;
             if (inside(action_area(i),x,y)) return i;
         }
         return -1;
@@ -854,32 +858,34 @@ static void power_screen(void)
     text(760,1019,236,model.lines[AUTO_SLEEP],&lv_font_montserrat_40,timer ? NAVY : MINT,LV_TEXT_ALIGN_RIGHT);
 }
 
-static void pico_buttons(void)
+static void game_buttons(void)
 {
     const enum icon icons[] = {SAVE, FOLDER, RELOAD, HOME};
     const unsigned accents[] = {LILAC, SKY, GOLD, PEACH};
-    bool slots = model.pico_mask >= 0;
-    for (int i = slots ? PICO_SAVE : PICO_RESTART; i <= PICO_EXIT; ++i) {
+    bool slots = model.game_mask >= 0;
+    for (int i = slots ? GAME_SAVE : GAME_RESTART; i <= GAME_EXIT; ++i) {
+        if (!model.lines[i][0]) continue;
         lv_area_t a = action_area(i);
         bool active = i == model.selected;
-        bool disabled = i == PICO_LOAD && !(model.pico_mask & (1 << model.pico_slot));
-        unsigned c = disabled ? FAINT : accents[i-PICO_SAVE];
+        bool disabled = i == GAME_LOAD && !(model.game_mask & (1 << model.game_slot));
+        unsigned c = disabled ? FAINT : accents[i-GAME_SAVE];
         int y = a.y1 + lv_area_get_height(&a)/2;
         panel(a,c,active);
-        icon(icons[i-PICO_SAVE],a.x1+66,y,68,active ? NAVY : c,active ? c : TILE);
-        text(a.x1+121,y,358,model.lines[i],&lv_font_montserrat_32,
+        int x = a.x1 + (lv_area_get_width(&a)-502)/2;
+        icon(icons[i-GAME_SAVE],x+66,y,68,active ? NAVY : c,active ? c : TILE);
+        text(x+121,y,358,model.lines[i],&lv_font_montserrat_32,
              active ? NAVY : disabled ? FAINT : WHITE,LV_TEXT_ALIGN_LEFT);
     }
     if (!slots) return;
     text(42,537,520,"Save slots",&lv_font_montserrat_32,WHITE,LV_TEXT_ALIGN_LEFT);
     box(904,531,12,12,6,MINT);
     text(930,537,120,"Saved",&lv_font_montserrat_28,FAINT,LV_TEXT_ALIGN_LEFT);
-    for (int n = 0; n < PICO_SLOTS; ++n) {
-        lv_area_t a = action_area(PICO_SLOT+n);
-        bool selected = model.pico_slot == n;
-        bool occupied = model.pico_mask & (1 << n);
+    for (int n = 0; n < GAME_SLOTS; ++n) {
+        lv_area_t a = action_area(GAME_SLOT+n);
+        bool selected = model.game_slot == n;
+        bool occupied = model.game_mask & (1 << n);
         char digit[2] = {(char)('1'+n), 0};
-        panel(a,model.selected == PICO_SLOT+n ? MINT : LILAC,selected);
+        panel(a,model.selected == GAME_SLOT+n ? MINT : LILAC,selected);
         text(a.x1,a.y1+39,102,digit,&lv_font_montserrat_40,
              selected ? NAVY : occupied ? WHITE : FAINT,LV_TEXT_ALIGN_CENTER);
         if (occupied) box(a.x1+45,a.y1+65,12,12,6,selected ? NAVY : MINT);
@@ -912,9 +918,8 @@ static void quick_screen(void)
             if(value>0) box(369,y-12,307*value/100,24,12,c);
         }
     }
-    if (model.pico_menu) { pico_buttons(); return; }
+    if (model.in_game) { game_buttons(); return; }
     enum icon icons[]={SLIDERS,HOME,SHUTDOWN};
-    if(model.in_game) icons[0]=model.legacy_menu ? PAD : HOME;
     for(int i=5;i<5+shortcuts();i++) {
         lv_area_t a=action_area(i);
         int w=lv_area_get_width(&a);
@@ -1250,9 +1255,9 @@ void render_view(enum page page, const struct view *v, int battery)
             lv_obj_invalidate_area(screen,&a);
         }
     } else if (page==PAGE_POWER || page==PAGE_QUICK || page==PAGE_SETTINGS || page==PAGE_TOOLS) {
-        if(model.in_game!=v->in_game || model.pico_menu!=v->pico_menu ||
-           model.pico_mask!=v->pico_mask || model.pico_slot!=v->pico_slot ||
-           model.legacy_menu!=v->legacy_menu || memcmp(v->lines,model.lines,sizeof(v->lines)))
+        if(model.in_game!=v->in_game ||
+           model.game_mask!=v->game_mask || model.game_slot!=v->game_slot ||
+           memcmp(v->lines,model.lines,sizeof(v->lines)))
             lv_obj_invalidate(screen);
         else if (model.selected!=v->selected) {
             if (page==PAGE_POWER && !v->dialog) {

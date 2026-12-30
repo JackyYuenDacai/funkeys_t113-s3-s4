@@ -1,0 +1,22 @@
+Route the old F10/file-browser menu and any platform menu bindings to
+the same T113Boy panel as the FunKey Menu button.
+
+--- a/gui.c
++++ b/gui.c
+@@ -1117,3 +1117,12 @@
++#ifdef T113BOY_MENU
++#include "menu.h"
++u32 menu(u16 *original_screen)
++{
++  (void)original_screen;
++  run_menu_loop();
++  return 1;
++}
++#else
+ u32 menu(u16 *original_screen)
+ {
+   char print_buffer[81];
+@@ -1839,2 +1848,3 @@
+   return return_value;
+ }
++#endif

@@ -1,0 +1,82 @@
+Subject: [PATCH] Route the FunKey menu through T113Boy and preserve native states
+
+--- a/frontend/menu.c
++++ b/frontend/menu.c
+@@ -202,2 +202,53 @@
++#ifdef T113BOY_MENU
++#include "t113_legacy_menu.h"
++
++/* The overlay owns its framebuffer. Skip the old SDL assets and surfaces. */
++int stop_menu_loop, volume_percentage, brightness_percentage;
++void init_menu_SDL(void) {}
++void deinit_menu_SDL(void) {}
++int launch_resume_menu_loop(void) { return RESUME_YES; }
++
++static int emu_save_load_game(int load, int unused);
++static int reset_game(void);
++
++static int t113_slot_used(int slot)
++{
++    char name[MAXPATHLEN];
++    if (get_state_filename(name, sizeof(name), slot)) return -1;
++    return t113_slot_file(name);
++}
++
++void run_menu_loop(void)
++{
++    int slot = 0, previous = state_slot;
++    int action = t113_game_menu(t113_slot_used, &slot);
++    const char *status = NULL;
++    switch (action) {
++    case 'S':
++    case 'L':
++        state_slot = slot;
++        if (emu_save_load_game(action == 'L', 0)) {
++            state_slot = previous;
++            status = action == 'L' ? "LOAD FAILED" : "SAVE FAILED";
++        } else {
++            status = action == 'L' ? "STATE LOADED" : "STATE SAVED";
++        }
++        break;
++    case 'R':
++        if (reset_game()) status = "RESET FAILED";
++        break;
++    case 'Q':
++        if (quick_save_file && SaveState(quick_save_file))
++            status = "QUICK SAVE FAILED";
++        else
++            emu_core_ask_exit();
++        break;
++    }
++    if (status) {
++        snprintf(hud_msg, sizeof(hud_msg), "%s", status);
++        hud_new_msg = 3;
++    }
++}
++#else
+ /// -------------- STATIC VARIABLES --------------
+ extern SDL_Surface * hw_screen;
+@@ -1392,2 +1443,3 @@
++#endif /* T113BOY_MENU */
+ void emu_make_path(char *buff, const char *end, int size)
+ {
+--- a/frontend/main.c
++++ b/frontend/main.c
+@@ -1193,9 +1193,10 @@
+ int get_state_filename(char *buf, int size, int i) {
+-	/*return get_gameid_filename(buf, size,
+-		"." STATES_DIR "%.32s-%.9s.%3.3d", i);*/
+-
+-	char *romDataFmt = "%.32s-%.9s.%3.3d";
+-	char *save_path_formated = (char*)malloc(strlen(romDataFmt)+strlen(cdPath)+2);
+-	sprintf(save_path_formated, "%s/%s", cdPath, romDataFmt);
+-	return get_gameid_filename(buf, size, save_path_formated , i);
++    /* The overlay probes every slot. Avoid allocating a format string
++     * on each probe, and keep percent signs in the ROM path literal. */
++    char name[64];
++    if (!cdPath || !CdromId[0]) return -1;
++    get_gameid_filename(name, sizeof(name), "%.32s-%.9s.%3.3d", i);
++    if (strchr(name, '/')) return -1;
++    int n = snprintf(buf, size, "%s/%s", cdPath, name);
++    return n < 0 || n >= size ? -1 : 0;
+ }

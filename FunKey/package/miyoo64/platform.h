@@ -10,6 +10,7 @@
 #include <sys/mman.h>
 #include <unistd.h>
 #include "gamepad.h"
+#include "port_menu.h"
 
 static struct {
     int fd;
@@ -97,6 +98,7 @@ static struct input_pad {
 } devices[24];
 static unsigned held;
 static Uint32 retry;
+static struct port_menu menu;
 
 static void panel_close(void)
 {
@@ -112,6 +114,8 @@ static void panel_close(void)
         devices[i].fd = 0;
     }
     retry = held = 0;
+    port_menu_poll(&menu);
+    if (!menu.child) menu = (struct port_menu){0};
 }
 
 static void scan_pads(void)
@@ -146,15 +150,16 @@ static void scan_pads(void)
 
 static void report_keys(void)
 {
-    static const SDLKey keys[PAD_COUNT] = {
+    static const SDLKey keys[PAD_MENU] = {
         SDLK_UP,SDLK_DOWN,SDLK_LEFT,SDLK_RIGHT,
         SDLK_SPACE,SDLK_LCTRL,SDLK_LSHIFT,SDLK_LALT,
-        SDLK_e,SDLK_t,SDLK_TAB,SDLK_BACKSPACE,SDLK_RETURN,SDLK_RCTRL,SDLK_ESCAPE
+        SDLK_e,SDLK_t,SDLK_TAB,SDLK_BACKSPACE,SDLK_RETURN,SDLK_RCTRL
     };
     unsigned now = 0;
     for (unsigned i=0; i<24; i++)
         if (devices[i].fd) now |= pad_held(&devices[i].pad);
-    for (unsigned j=0; j<PAD_COUNT; j++) {
+    now = port_menu_keys(&menu, now);
+    for (unsigned j=0; j<PAD_MENU; j++) {
         if (!((held^now) & (1u<<j))) continue;
         SDL_keysym k = {0};
         k.sym = keys[j];
@@ -166,6 +171,8 @@ static void report_keys(void)
 void t113_pump(void)
 {
     Uint32 now = SDL_GetTicks();
+    port_menu_poll(&menu);
+    bool backlog = false;
     if (!retry || (Sint32)(now-retry)>=0) {
         scan_pads();
         retry = now+1500;
@@ -175,8 +182,10 @@ void t113_pump(void)
         if (!d->fd) continue;
         struct input_event e[32];
         ssize_t n = read(d->fd,e,sizeof(e));
-        if (n<0 && (errno==EAGAIN || errno==EINTR)) continue;
+        if (n<0 && errno==EINTR) { backlog = true; continue; }
+        if (n<0 && errno==EAGAIN) continue;
         if (n<=0) { close(d->fd); d->fd=0; report_keys(); continue; }
+        if (n == sizeof(e)) backlog = true;
         for (unsigned j=0; j<n/sizeof(*e); j++) {
             if (d->onboard && e[j].type==EV_KEY) {
                 if (e[j].code==BTN_TRIGGER || e[j].code==BTN_SOUTH) e[j].code=BTN_EAST;
@@ -185,5 +194,12 @@ void t113_pump(void)
             pad_event(&d->pad,&e[j]);
             if (e[j].type==EV_SYN) report_keys();
         }
+    }
+    /* A full batch can be only part of the input queued during SIGSTOP.
+     * Keep each pump bounded, and wait for every device to catch up. */
+    if (menu.draining && !backlog) {
+        report_keys();
+        menu.draining = false;
+        panel.dirty = 3;
     }
 }

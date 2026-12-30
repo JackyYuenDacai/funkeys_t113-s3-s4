@@ -10,7 +10,7 @@ out=$PWD/out
 mkdir -p "$out/lib" "$PWD/armhf/include" "$PWD/armhf/lib"
 ln -sfn "$staging/usr/include/alsa" "$PWD/armhf/include/alsa"
 ln -sfn "$lib/libasound.so.2" "$PWD/armhf/lib/libasound.so"
-cp "$pkg/platform.h" "$pkg/../workbench/src/gamepad.h" src/video/dummy/
+cp "$pkg/platform.h" "$pkg/port_menu.h" "$pkg/../workbench/src/gamepad.h" src/video/dummy/
 sed -i 's/#define DUMMYVID_DRIVER_NAME "dummy"/#define DUMMYVID_DRIVER_NAME "t113"/' src/video/dummy/SDL_nullvideo.c
 if ! grep -q 'platform.h' src/video/dummy/SDL_nullvideo.c; then
     sed -i '/#include "SDL_nullvideo.h"/a#include "platform.h"

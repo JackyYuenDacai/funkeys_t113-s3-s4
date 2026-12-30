@@ -1,0 +1,91 @@
+Use the T113Boy game panel with native save slots, restart and quick resume.
+Skip the original menu framebuffer allocations in Workbench builds.
+
+--- a/loader.c
++++ b/loader.c
+@@ -354,13 +354,16 @@
+
+
+-void state_file_save(char *filepath)
+-{
+-	FILE *f;
+-
+-	if ((f = fopen(filepath, "wb")))
+-	{
+-		savestate(f);
+-		fclose(f);
+-	}
++const char *state_save_prefix(void)
++{
++	return saveprefix;
++}
++
++int state_file_save(char *filepath)
++{
++	FILE *f = fopen(filepath, "wb");
++	if (!f) return 0;
++	savestate(f);
++	int failed = ferror(f);
++	return fclose(f) == 0 && !failed;
+ }
+
+--- a/loader.h
++++ b/loader.h
+@@ -25,5 +25,6 @@
+ void loader_init(char *s);
+ void state_save(int n);
+-void state_file_save(char *filepath);
++const char *state_save_prefix(void);
++int state_file_save(char *filepath);
+ void state_load(int n);
+ void state_file_load(char *filepath);
+--- a/sys/sdl/sdl-menu.c
++++ b/sys/sdl/sdl-menu.c
+@@ -122,4 +122,43 @@
+ /// -------------  MENU functions  -------------
+ /// --------------------------------------------
++#ifdef T113BOY_MENU
++#include "t113_legacy_menu.h"
++#include <limits.h>
++
++/* The shared overlay owns its own framebuffer. */
++void init_menu_SDL(void) {}
++void deinit_menu_SDL(void) {}
++int launch_resume_menu_loop(void) { return RESUME_YES; }
++
++static int t113_slot_used(int slot)
++{
++    char path[PATH_MAX];
++    const char *prefix = state_save_prefix();
++    if (!prefix || !*prefix) return -1;
++    int n = snprintf(path, sizeof path, "%s.%03d", prefix, slot);
++    if (n < 0 || (size_t)n >= sizeof path) return -1;
++    return t113_slot_file(path);
++}
++
++void run_menu_loop(void)
++{
++    int slot = 0;
++    switch (t113_game_menu(t113_slot_used, &slot)) {
++    case 'S':
++        state_save(slot);
++        break;
++    case 'L':
++        state_load(slot);
++        break;
++    case 'R':
++        emu_reset();
++        break;
++    case 'Q':
++        if (state_file_save(quick_save_file)) exit(0);
++        perror("Quick save failed");
++        break;
++    }
++}
++#else
+ void init_menu_SDL(){
+     MENU_DEBUG_PRINTF("Init Menu\n");
+@@ -1188,2 +1227,3 @@
+     return option_idx;
+ }
++#endif /* T113BOY_MENU */

@@ -29,6 +29,19 @@ MEDNAFEN_CONF_OPTS += --disable-ss --disable-ssfplay --disable-fancy-scalers
 
 MEDNAFEN_CONF_ENV += SDL_CONFIG="$(STAGING_DIR)/usr/bin/sdl-config"
 
+ifeq ($(BR2_PACKAGE_WORKBENCH),y)
+define MEDNAFEN_T113_MENU
+	$(INSTALL) -m 0644 $(BR2_EXTERNAL_FUNKEY_PATH)/package/workbench/legacy_menu.h $(@D)/src/drivers/t113_legacy_menu.h
+	$(INSTALL) -m 0644 $(MEDNAFEN_PKGDIR)/t113_menu.cpp $(@D)/src/drivers/menu.cpp
+endef
+MEDNAFEN_PRE_BUILD_HOOKS += MEDNAFEN_T113_MENU
+
+define MEDNAFEN_T113_MENU_MARKER
+	$(INSTALL) -D -m 0644 /dev/null $(TARGET_DIR)/usr/share/t113boy/menus/mednafen
+endef
+MEDNAFEN_POST_INSTALL_TARGET_HOOKS += MEDNAFEN_T113_MENU_MARKER
+endif
+
 define MEDNAFEN_CREATE_OPK
 	$(INSTALL) -d -m 0755 $(TARGET_DIR)/usr/local/share/OPKs/Emulators
 	$(HOST_DIR)/usr/bin/mksquashfs $(MEDNAFEN_PKGDIR)/opk/gamegear $(TARGET_DIR)/usr/local/share/OPKs/Emulators/gamegear_mednafen_funkey-s.opk -all-root -noappend -no-exports -no-xattrs

@@ -1,0 +1,53 @@
+Use the T113Boy game panel with native save slots, restart and quick resume.
+Skip the original menu framebuffer allocations in Workbench builds.
+
+--- a/menu/menu.cpp
++++ b/menu/menu.cpp
+@@ -146,4 +146,40 @@
+
+ /// -------------- FUNCTIONS IMPLEMENTATION --------------
++#ifdef T113BOY_MENU
++#include "t113_legacy_menu.h"
++#include "cpuexec.h"
++
++/* MenuInit still scans the ROM's native save paths. The shared overlay
++ * owns its own framebuffer and needs no additional SDL surfaces. */
++void init_menu_SDL() {}
++void deinit_menu_SDL() {}
++int launch_resume_menu_loop() { return RESUME_YES; }
++
++static int t113_slot_used(int slot)
++{
++    return t113_slot_file(mSaveState[slot].fullFilename);
++}
++
++void run_menu_loop()
++{
++    int slot = 0;
++    switch (t113_game_menu(t113_slot_used, &slot)) {
++    case 'S':
++        if (SaveStateFile(mSaveState[slot].fullFilename))
++            mSaveState[slot].inUse = 1;
++        break;
++    case 'L':
++        LoadStateFile(mSaveState[slot].fullFilename);
++        break;
++    case 'R':
++        S9xReset();
++        S9xResetSound(1);
++        break;
++    case 'Q':
++        if (SaveStateFile(quick_save_file)) mExit = 1;
++        break;
++    }
++}
++#else
+ void init_menu_SDL(){
+     MENU_DEBUG_PRINTF("Init Menu\n");
+@@ -1204,4 +1240,5 @@
+     return option_idx;
+ }
++#endif /* T113BOY_MENU */
+
+
+--

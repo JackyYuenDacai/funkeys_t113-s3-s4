@@ -32,13 +32,17 @@ controls to wake the handheld from screen sleep.
 | Cross / Circle | Select / Back | South / East face buttons |
 | Square / Triangle | West / North | West / North face buttons |
 | Options / Share | Start / Select | Start / Select |
-| PS | System Menu | Menu on supported emulators |
+| PS | System Menu | T113Boy game panel |
 
 Startup, the overlay, PicoArch, DraStic and Miyoo64 use Linux input events.
 The single-player compatibility service maps one DS4 to the original
 keyboard controls for gpSP, SDL Gnuboy, FCEUX, PocketSNES, PCSX, PicoDrive
 and Mednafen. It activates only while the selected game owns the active
 SDL graphics terminal. The desktop shell receives no controller keystrokes.
+The service also watches the built-in Menu button during these games.
+Both buttons open the same panel. The optional SDLRetro launcher uses a
+private SDL event adapter for its fixed Q shortcut. Its controller input
+stays with SDLRetro.
 
 ## Diagnostics over SSH
 

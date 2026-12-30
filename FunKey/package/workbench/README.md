@@ -251,15 +251,19 @@ the gesture to return. A three-minute limit automatically resumes the
 game if the menu is left open. Sound effects are suppressed while the
 game owns the audio device. A brief audio gap can occur on resume.
 
-In PicoArch games, the onboard **Menu** button, the DS4 **PS** button and
-the system gesture all open the same T113Boy panel. Use **Resume** to play
-or adjust the volume and brightness without leaving the game.
+Press **Menu** on the handheld, **PS** on the DS4 or use the system gesture
+to open the T113Boy panel in a game. In DraStic tap and release **Menu**.
+The old **Menu + Start** and **Menu + Select** shortcuts open this panel too.
+Use **Resume** to play or adjust the volume and brightness without leaving
+the game. At 0% the codec output switches off. Raising the volume sets
+the gain before restoring sound.
 
 1. Press Down twice from **Resume**, then Left or Right to choose a slot
    from 1 to 9. You can also tap a numbered slot.
 2. Choose **Save state** or **Load state**. Loading requires an occupied
    slot. Confirm before replacing a save, loading a state or restarting.
-   Games without checkpoint support hide the slot controls.
+   The panel hides unavailable commands. Each emulator uses its own save
+   format, so choose the same emulator again to load a state.
 3. Choose **Return to startup** and confirm to go back to the home tiles.
    A standalone PicoArch session offers **Exit game** instead. **Cancel**
    is selected initially. Press B to cancel a confirmation.
@@ -268,22 +272,25 @@ The gesture service checks the active PID recorded by the game launcher.
 A supervisor pauses the recognized process, saves the visible pixels
 and restores them before resuming the process, including on a menu crash.
 A missing PID, an exclusive touch grab or a different video mode can
-prevent the menu from opening. **Emulator menu** remains available for
-older standalone emulators with their own controls.
+prevent the menu from opening. The panel has no link to an older in-game menu.
 
-| Program | Original menu implementation | Gesture handling |
+| Program | State handling | Restart |
 | --- | --- | --- |
-| PicoArch and all cores launched through it | T113Boy game panel | Shared menu only |
-| gpSP | `menu.c` | Shared menu with native shortcut |
-| GnuBoy | `sys/sdl/sdl-menu.c` | Shared menu with native shortcut |
-| FCEUX | `src/drivers/dingux-sdl/menu.cpp` | Shared menu with native shortcut |
-| PocketSNES | `menu/menu.cpp` | Shared menu with native shortcut |
-| PCSX ReARMed | `frontend/menu.c` | Shared menu with native shortcut |
-| PicoDrive | `platform/common/menu_pico.c` | Shared menu with native shortcut |
-| Mednafen | `src/drivers/menu.cpp` | Shared menu with native shortcut |
-| GMenu2X and RetroFE | Separate frontend menus | Shared menu with native shortcut |
-| SDLRetro | Separate binary | Shared menu only |
-| DraStic | T113 SDL2 and core menus | Shared menu only |
+| PicoArch | Nine slots when supported by the core | Yes |
+| gpSP, GnuBoy, FCEUX, PocketSNES, PCSX ReARMed, PicoDrive and Mednafen | Native slots 0–8 appear as 1–9. Existing quick saves resume automatically. | Yes |
+| DraStic | Native `.dss` files 0–8. Layout and quick-save shortcuts still work. | No |
+| Miyoo64 and optional SDLRetro | Use the game's own saves before exiting. | No |
+
+The panel covers game controls. Emulator-specific options such as PCSX
+disc swapping are unavailable here. GMenu2X and RetroFE keep their frontend
+navigation. The system gesture offers quick controls while either is active.
+
+For an existing Buildroot tree, clean and rebuild Workbench, the standalone
+emulator packages, steward-nds and miyoo64 together. The seven rebuilt SDL
+emulators install markers in `/usr/share/t113boy/menus/`. Only a marked game
+on the active graphics terminal receives its menu key through the controller
+bridge. Older installations get the common panel with Resume, volume,
+brightness and exit. Never copy a marker without its matching binary.
 
 The legacy `keymap` helper skips its GPIO mapping commands when
 `fkgpiod` is absent. Waiting on an unread FIFO there previously blocked

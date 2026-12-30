@@ -7,10 +7,11 @@ The scanner uses extensions for speed. The launcher verifies the file content
 at launch, accepting z64, v64 and n64 byte order regardless of the file name.
 
 The first launch can take longer while a game prepares its assets. Saves,
-controls and caches are under `FunKey/.miyoo64/<port>/`. Use the controller
-Menu button for the port's controls and saves. The system menu can pause or
-return to Startup. Save in-game before exiting. These native ports manage
-their own save slots independently of PicoArch.
+controls and caches are under `FunKey/.miyoo64/<port>/`. Press **Menu** on
+the handheld or **PS** on a DualShock 4 to open the T113Boy game menu.
+Resume there or return to Startup. The game ignores menu buttons until you
+release them. Save in-game before exiting. These native ports manage their
+own saves independently of PicoArch.
 
 ## Building and testing
 
@@ -33,6 +34,14 @@ check the loader's dependencies for every program. Check controller reconnects,
 page flips, audio, native saves and return to Startup with separate test data.
 Verify an unsupported revision returns status 43 without executing a port.
 Do not commit ROMs, generated game assets or binaries.
+
+To test Menu and PS button handling on a Linux host, run from this folder
+
+    cc -std=gnu11 -Wall -Wextra -I../workbench/src tests/menu.c -o /tmp/miyoo64-menu-test
+    /tmp/miyoo64-menu-test
+
+The test substitutes a child process for Startup. It checks repeat presses,
+key releases, loader environment isolation and nonblocking child cleanup.
 
 ## Adding a new title
 

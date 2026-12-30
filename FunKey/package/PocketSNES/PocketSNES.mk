@@ -37,6 +37,19 @@ POCKETSNES_LDFLAGS += -s -fprofile-generate -fprofile-dir=/home/retrofw/profile/
 POCKETSNES_LDFLAGS +=  $(POCKETSNES_SDL_LIBS)
 POCKETSNES_LDFLAGS += -lgcc -lpthread -lSDL_image -lSDL_ttf -lpng  -lm -lz
 
+ifeq ($(BR2_PACKAGE_WORKBENCH),y)
+POCKETSNES_CFLAGS += -DT113BOY_MENU
+define POCKETSNES_INSTALL_MENU_HEADER
+	$(INSTALL) -m 0644 $(BR2_EXTERNAL_FUNKEY_PATH)/package/workbench/legacy_menu.h $(@D)/menu/t113_legacy_menu.h
+endef
+POCKETSNES_PRE_BUILD_HOOKS += POCKETSNES_INSTALL_MENU_HEADER
+
+define POCKETSNES_INSTALL_MENU_MARKER
+	$(INSTALL) -D -m 0644 /dev/null $(TARGET_DIR)/usr/share/t113boy/menus/psnes
+endef
+POCKETSNES_POST_INSTALL_TARGET_HOOKS += POCKETSNES_INSTALL_MENU_MARKER
+endif
+
 define POCKETSNES_BUILD_CMDS
 	(cd $(@D); \
 	make \

@@ -33,7 +33,7 @@ endef
 
 define PICODRIVE_BUILD_CMDS
 	(cd $(@D); \
-	make \
+	CFLAGS='$(PICODRIVE_MENU_FLAGS)' make \
 	)
 endef
 
@@ -43,6 +43,21 @@ define PICODRIVE_INSTALL_TARGET_CMDS
 	$(INSTALL) -d -m 0755 $(TARGET_DIR)/usr/games
 	$(INSTALL) -m 0755 $(@D)/PicoDrive $(TARGET_DIR)/usr/games/
 endef
+
+ifeq ($(BR2_PACKAGE_WORKBENCH),y)
+# The generic platform in configure replaces CFLAGS. Pass this flag to
+# make, where config.mak appends the generated flags to the environment.
+PICODRIVE_MENU_FLAGS = -DT113BOY_MENU
+define PICODRIVE_INSTALL_MENU_HEADER
+	$(INSTALL) -m 0644 $(BR2_EXTERNAL_FUNKEY_PATH)/package/workbench/legacy_menu.h $(@D)/platform/common/t113_legacy_menu.h
+endef
+PICODRIVE_PRE_BUILD_HOOKS += PICODRIVE_INSTALL_MENU_HEADER
+
+define PICODRIVE_INSTALL_MENU_MARKER
+	$(INSTALL) -D -m 0644 /dev/null $(TARGET_DIR)/usr/share/t113boy/menus/PicoDrive
+endef
+PICODRIVE_POST_INSTALL_TARGET_HOOKS += PICODRIVE_INSTALL_MENU_MARKER
+endif
 
 define PICODRIVE_CREATE_OPK
 	$(INSTALL) -d -m 0755 $(TARGET_DIR)/usr/local/share/OPKs/Emulators

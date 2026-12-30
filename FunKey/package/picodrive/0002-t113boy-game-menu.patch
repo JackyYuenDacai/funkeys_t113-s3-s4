@@ -1,0 +1,60 @@
+Subject: [PATCH] Route the FunKey menu through T113Boy and preserve native states
+
+--- a/platform/common/menu_pico.c
++++ b/platform/common/menu_pico.c
+@@ -161,2 +161,51 @@
++#ifdef T113BOY_MENU
++#include "t113_legacy_menu.h"
++
++/* The overlay owns its framebuffer. Skip the old SDL assets and surfaces. */
++int stop_menu_loop, volume_percentage, brightness_percentage;
++void init_menu_SDL(void) {}
++void deinit_menu_SDL(void) {}
++int launch_resume_menu_loop(void) { return RESUME_YES; }
++
++static int t113_slot_used(int slot)
++{
++    /* Check the actual write target as well as fallback save formats. */
++    const char *name = emu_get_save_fname(0, 0, slot, NULL);
++    if (!name) return -1;
++    int used = t113_slot_file(name);
++    return used ? used : emu_check_save_file(slot, NULL);
++}
++
++void run_menu_loop(void)
++{
++    if (!PicoGameLoaded) {
++        engineState = PGS_Quit;
++        return;
++    }
++    int slot = 0, previous = state_slot;
++    int action = t113_game_menu(t113_slot_used, &slot);
++    switch (action) {
++    case 'S':
++    case 'L':
++        state_slot = slot;
++        if (emu_save_load_game(action == 'L', 0)) {
++            state_slot = previous;
++            emu_status_msg(action == 'L' ? "LOAD FAILED" : "SAVE FAILED");
++        } else {
++            emu_status_msg(action == 'L' ? "STATE LOADED" : "STATE SAVED");
++        }
++        break;
++    case 'R':
++        emu_reset_game();
++        break;
++    case 'Q':
++        if (quick_save_file && emu_save_load_game_from_file(0, quick_save_file))
++            emu_status_msg("QUICK SAVE FAILED");
++        else
++            engineState = PGS_Quit;
++        break;
++    }
++}
++#else
+ /// -------------- STATIC VARIABLES --------------
+ extern SDL_Surface * hw_screen;
+@@ -1369,2 +1418,3 @@
++#endif /* T113BOY_MENU */
+ static void make_bg(int no_scale, int from_screen)
+ {
