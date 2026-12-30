@@ -255,8 +255,8 @@ Press **Menu** on the handheld, **PS** on the DS4 or use the system gesture
 to open the T113Boy panel in a game. In DraStic tap and release **Menu**.
 The old **Menu + Start** and **Menu + Select** shortcuts open this panel too.
 Use **Resume** to play or adjust the volume and brightness without leaving
-the game. At 0% the codec output switches off. Raising the volume sets
-the gain before restoring sound.
+the game. At 0% both digital audio channels are muted. The hardware
+playback clock stays active so games can start and stop normally.
 
 1. Press Down twice from **Resume**, then Left or Right to choose a slot
    from 1 to 9. You can also tap a numbered slot.

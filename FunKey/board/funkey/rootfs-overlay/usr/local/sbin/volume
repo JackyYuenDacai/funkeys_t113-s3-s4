@@ -1,6 +1,7 @@
 #!/bin/sh
 # The T113Boy routes playback through the audiocodec headphone output.
-# Its gain minimum is -42 dB. Only the separate switch mutes the output.
+# Its minimum gain is -42 dB. Switching off this route stalls ALSA's
+# playback clock, so mute both channels in the shared softvol PCM.
 DEFAULT_VOLUME_VALUE=50
 VOLUME_STEP=25
 NOTIF_DURATION=2
@@ -32,13 +33,16 @@ mixer() {
 }
 
 apply_level() {
-    # Disable the route before lowering gain. Set gain before unmuting
-    # so restoring a low level never exposes the previous loud setting.
+    # Silence digital samples first. Keep the codec clock running even
+    # on a cold launch at 0%. Restore digital gain last when unmuting.
     if [ "$1" -eq 0 ]; then
-        mixer "Headphone Switch" off && mixer "Headphone volume" 0
+        mixer "Soft Volume Master" 0,0 &&
+            mixer "Headphone volume" 0 &&
+            mixer "Headphone Switch" on
     else
         mixer "Headphone volume" "$(( ($1 * 7 + 50) / 100 ))" &&
-            mixer "Headphone Switch" on
+            mixer "Headphone Switch" on &&
+            mixer "Soft Volume Master" 255,255
     fi
 }
 
