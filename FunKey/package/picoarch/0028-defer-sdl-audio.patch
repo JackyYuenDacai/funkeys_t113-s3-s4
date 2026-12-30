@@ -1,0 +1,258 @@
+Open SDL playback once the core reports valid AV timing. The old
+zero-rate open starts a 22050 Hz stream whose subsequent close can
+block at launch while joining a stalled ALSA writer. Drop audio when
+the ring stops draining and resume on the next available space.
+
+--- a/plat_sdl.c
++++ b/plat_sdl.c
+@@ -25,6 +25,8 @@
+ 	int out_sample_rate;
+ 	int sample_rate_adj;
+ 	int adj_out_sample_rate;
++	int diff;
++	bool stalled;
+ };
+ 
+ struct audio_state audio;
+@@ -89,19 +91,18 @@
+ }
+ 
+ static int audio_resample_nearest(struct audio_frame data) {
+-	static int diff = 0;
+ 	int consumed = 0;
+ 
+-	if (diff < audio.adj_out_sample_rate) {
++	if (audio.diff < audio.adj_out_sample_rate) {
+ 		audio.buf[audio.buf_w++] = data;
+ 		if (audio.buf_w >= audio.buf_len) audio.buf_w = 0;
+ 
+-		diff += audio.in_sample_rate;
+-	}
+-
+-	if (diff >= audio.adj_out_sample_rate) {
++		audio.diff += audio.in_sample_rate;
++	}
++
++	if (audio.diff >= audio.adj_out_sample_rate) {
+ 		consumed++;
+-		diff -= audio.adj_out_sample_rate;
++		audio.diff -= audio.adj_out_sample_rate;
+ 	}
+ 
+ 	return consumed;
+@@ -337,7 +338,7 @@
+ 				last_flip = now;
+ 			}
+ 			next_frame_time_us = 0;
+-		} else if (enable_drc) {
++		} else if (enable_drc || !audio.buf_len || audio.stalled) {
+ 			uint64_t time = plat_get_ticks_us_u64();
+ 
+ 			if (limit_frames && time < next_frame_time_us) {
+@@ -404,8 +405,10 @@
+ static void plat_sound_callback(void *unused, uint8_t *stream, int len)
+ {
+ 	int16_t *p = (int16_t *)stream;
+-	if (audio.buf_len == 0)
+-		return;
++	if (!audio.buf_len) {
++		memset(stream, 0, len);
++		return;
++	}
+ 
+ 	len /= (sizeof(int16_t) * 2);
+ 
+@@ -420,20 +423,17 @@
+ 		if (audio.buf_r >= audio.buf_len) audio.buf_r = 0;
+ 	}
+ 
+-	while(len > 0) {
+-		*p++ = 0;
+-		--len;
+-	}
++	memset(p, 0, len * sizeof(struct audio_frame));
+ }
+ 
+ static void plat_sound_finish(void)
+ {
+-	SDL_PauseAudio(1);
+-	SDL_CloseAudio();
+-	if (audio.buf) {
+-		free(audio.buf);
+-		audio.buf = NULL;
+-	}
++	if (audio.in_sample_rate) {
++		SDL_PauseAudio(1);
++		SDL_CloseAudio();
++	}
++	free(audio.buf);
++	memset(&audio, 0, sizeof(audio));
+ }
+ 
+ static int plat_sound_init(void)
+@@ -442,7 +442,7 @@
+ 		return -1;
+ 	}
+ 
+-	SDL_AudioSpec spec, received;
++	SDL_AudioSpec spec = {0}, received;
+ 
+ 	spec.freq = MIN(sample_rate, MAX_SAMPLE_RATE);
+ 	spec.format = AUDIO_S16;
+@@ -451,7 +451,7 @@
+ 	spec.callback = plat_sound_callback;
+ 
+ 	if (SDL_OpenAudio(&spec, &received) < 0) {
+-		plat_sound_finish();
++		SDL_QuitSubSystem(SDL_INIT_AUDIO);
+ 		return -1;
+ 	}
+ 
+@@ -470,8 +470,8 @@
+ int plat_sound_occupancy(void)
+ {
+ 	int buffered = 0;
+-	if (audio.buf_len == 0)
+-		return 0;
++	if (!audio.buf_len || audio.stalled || !enable_audio)
++		return -1;
+ 
+ 	if (audio.buf_w != audio.buf_r) {
+ 		buffered = audio.buf_w > audio.buf_r ?
+@@ -485,11 +485,11 @@
+ #define BATCH_SIZE 100
+ void plat_sound_write_resample(const struct audio_frame *data, int frames, int (*resample)(struct audio_frame data), bool drc)
+ {
+-	int consumed = 0;
+-	if (audio.buf_len == 0)
+-		return;
+-
+-	if (drc) {
++	int consumed = 0, waits = 0;
++	if (!audio.buf_len || !enable_audio)
++		return;
++
++	if (drc && !audio.stalled) {
+ 		int occupancy = plat_sound_occupancy();
+ 
+ 		if (occupancy < DRC_ADJ_BELOW) {
+@@ -504,19 +504,21 @@
+ 	SDL_LockAudio();
+ 
+ 	while (frames > 0) {
+-		int tries = 0;
+ 		int amount = MIN(BATCH_SIZE, frames);
+ 
+-		while (tries < 10 && audio.buf_w == audio.max_buf_w) {
+-			tries++;
++		/* Bound the wait across the entire batch. Once a stalled device
++		 * times out, even single-sample callbacks must return immediately
++		 * until the consumer actually frees space. */
++		while (audio.buf_w == audio.max_buf_w) {
++			if (limit_frames && waits >= 32)
++				audio.stalled = true;
+ 			SDL_UnlockAudio();
+-
+-			if (!limit_frames)
+-				return;
+-
++			if (!limit_frames || audio.stalled) return;
+ 			plat_sleep_ms(1);
++			++waits;
+ 			SDL_LockAudio();
+ 		}
++		audio.stalled = false;
+ 
+ 		while (amount && audio.buf_w != audio.max_buf_w) {
+ 			consumed = resample(*data);
+@@ -544,33 +546,22 @@
+ }
+ 
+ void plat_sound_resize_buffer(void) {
+-	size_t buf_size;
++	if (!audio.in_sample_rate || frame_rate <= 0) return;
++	size_t frames = current_audio_buffer_size * audio.in_sample_rate / frame_rate;
++	if (enable_drc) frames *= 2;
++	if (frames < 2) return;
++
+ 	SDL_LockAudio();
+-
+-	audio.buf_len = frame_rate > 0
+-		? current_audio_buffer_size * audio.in_sample_rate / frame_rate
+-		: 0;
+-
+-		/* Dynamic adjustment keeps buffer 50% full, need double size */
+-	if (enable_drc)
+-		audio.buf_len *= 2;
+-
+-	if (audio.buf_len == 0) {
++	size_t bytes = frames * sizeof(struct audio_frame);
++	struct audio_frame *buf = realloc(audio.buf, bytes);
++	if (!buf) {
+ 		SDL_UnlockAudio();
+-		return;
+-	}
+-
+-	buf_size = audio.buf_len * sizeof(struct audio_frame);
+-	audio.buf = realloc(audio.buf, buf_size);
+-
+-	if (!audio.buf) {
+-		SDL_UnlockAudio();
+-		PA_ERROR("Error initializing sound buffer\n");
+-		plat_sound_finish();
+-		return;
+-	}
+-
+-	memset(audio.buf, 0, buf_size);
++		PA_ERROR("Error resizing sound buffer\n");
++		return;
++	}
++	audio.buf = buf;
++	audio.buf_len = frames;
++	memset(audio.buf, 0, bytes);
+ 	audio.buf_w = 0;
+ 	audio.buf_r = 0;
+ 	audio.max_buf_w = audio.buf_len - 1;
+@@ -628,23 +619,18 @@
+ 		return -1;
+ 	}
+ 	in_probe();
+-
+-	if (plat_sound_init()) {
+-		PA_ERROR("SDL sound failed to init: %s\n", SDL_GetError());
+-		return -1;
+-	}
++	/* No audio until retro_get_system_av_info supplies the actual rate. */
+ 	return 0;
+ }
+ 
+ int plat_reinit(void)
+ {
+-	if (sample_rate && sample_rate != audio.in_sample_rate) {
++	if (!enable_audio || sample_rate < 1 || frame_rate <= 0 || getenv("PICOARCH_NO_AUDIO")) {
+ 		plat_sound_finish();
+-
+-		if (plat_sound_init()) {
+-			PA_ERROR("SDL sound failed to init: %s\n", SDL_GetError());
+-			return -1;
+-		}
++	} else if ((int)sample_rate != audio.in_sample_rate) {
++		plat_sound_finish();
++		if (plat_sound_init())
++			PA_WARN("Continuing without SDL audio: %s\n", SDL_GetError());
+ 	} else {
+ 		plat_sound_resize_buffer();
+ 		plat_sound_select_resampler();
+--- a/main.c
++++ b/main.c
+@@ -671,5 +671,10 @@
+ 
+ 	if (current_core.retro_audio_buffer_status) {
+ 		int occupancy = plat_sound_occupancy();
++		/* Missing audio must not trigger automatic frameskip forever. */
++		if (occupancy < 0) {
++			current_core.retro_audio_buffer_status(false, 0, false);
++			return;
++		}
+ 		if (enable_drc)
+ 			occupancy = MIN(100, occupancy * 2);
